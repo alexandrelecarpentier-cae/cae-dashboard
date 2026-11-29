@@ -39,6 +39,7 @@ Un Worker Cloudflare unique qui sert ~17 dashboards internes (RH, suivi de missi
 | `re-mobilisation.html`        | `/api/re-mobilisation`                         | `sql-mobilisation.js` |
 | `rd-mobilisation.html`        | `/api/rd-mobilisation`                         | `sql-mobilisation.js` |
 | `challenge.html`              | `/api/challenge`                               | `sql-challenge.js` |
+| `droit-acces-cozapp.html`     | `/api/droits-acces` (protégé par mot de passe, secret `PLANNING_PASSWORD`, cookie `droits_auth`) | `sql-droits-acces.js` |
 | `anne.html`                   | `/api/anne?section=...`                        | `sql-anne.js` (base commune + GROUPING SETS, 10 sections) |
 | `indicateurs.html`            | —                                              | — (page générée : `python3 scripts/build-indicateurs.py` à relancer après toute modif de `NOTE-INDICATEURS.md`) |
 | `rm.html`                     | `/api/rm-missions`                             | — (carte Metabase 514 en dur, pas de SQL du projet) |

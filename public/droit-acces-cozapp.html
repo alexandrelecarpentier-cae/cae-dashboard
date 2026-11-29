@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Droits d'accès CozApp — CAE</title>
+<style>
+  :root{
+    --bg:#FFFFFF; --surface:#FFFFFF; --surface-2:#F5F5F6; --line:#E4E4E8;
+    --red:#E2173B; --green:#1A8F4C; --text:#0F0F11; --muted:#75757C; --sharp:2px;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;}
+  header{position:sticky; top:0; z-index:20; background:rgba(255,255,255,.92); backdrop-filter:blur(8px);
+    padding:calc(env(safe-area-inset-top) + 14px) 16px 12px; border-bottom:1px solid var(--line);
+    display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:flex-end;}
+  h1{margin:0 0 4px; font-size:20px; font-weight:800; letter-spacing:-.01em; line-height:1.2; text-transform:uppercase;}
+  h1 em{color:var(--red); font-style:normal;}
+  .sub{font-size:12.5px; color:var(--muted);}
+  .reload{display:flex; flex-direction:column; align-items:flex-end; gap:5px;}
+  button{font:inherit; font-size:13px; font-weight:700; padding:9px 16px; border:1px solid var(--text); background:var(--text); color:#fff; border-radius:var(--sharp); cursor:pointer;}
+  button:disabled{opacity:.5; cursor:progress;}
+  .sync{font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11.5px; color:var(--muted);}
+  .error-banner{margin:12px 16px 0; padding:10px 12px; border:1px solid var(--line); border-left:3px solid var(--red); background:#FFF6F7; font-size:12px; color:#7A1225; display:none; line-height:1.5;}
+  .error-banner.show{display:block;}
+  main{padding:4px 16px 40px; max-width:1200px; margin:0 auto;}
+  .section-label{display:flex; align-items:center; gap:6px; font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:700; margin:22px 2px 8px;}
+  .section-label .diamond{width:6px; height:6px; background:var(--red); transform:rotate(45deg); flex:0 0 auto;}
+  .kpis{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:14px;}
+  .kpi{border:1px solid var(--line); border-radius:var(--sharp); padding:12px 14px;}
+  .kpi .l{font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; font-weight:700;}
+  .kpi .v{font-size:26px; font-weight:800; margin-top:4px; font-variant-numeric:tabular-nums;}
+  .cov{border:1px solid var(--line); border-radius:var(--sharp); padding:12px 14px; display:grid; gap:6px;}
+  .cov-row{display:grid; grid-template-columns:minmax(110px,190px) 1fr 64px; gap:10px; align-items:center; font-size:12.5px;}
+  .cov-group{font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:700; margin-top:6px;}
+  .track{height:9px; background:var(--surface-2); border-radius:var(--sharp); overflow:hidden;}
+  .bar{height:100%; background:var(--red);}
+  .n{text-align:right; font-variant-numeric:tabular-nums; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12px;}
+  .tools{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px;}
+  input,select{font:inherit; font-size:13px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--sharp); background:#fff; color:var(--text); min-width:200px;}
+  .wrap{overflow:auto; max-height:72vh; border:1px solid var(--line); border-radius:var(--sharp);}
+  table{border-collapse:separate; border-spacing:0; width:100%; font-size:12.5px;}
+  th,td{padding:6px 8px; border-bottom:1px solid var(--line); text-align:center; white-space:nowrap;}
+  thead th{position:sticky; background:var(--surface-2); z-index:2; font-weight:700;}
+  thead tr:first-child th{top:0; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted);}
+  thead tr:nth-child(2) th{top:29px;}
+  th.rot{writing-mode:vertical-rl; transform:rotate(180deg); vertical-align:bottom; height:120px; padding:8px 4px;}
+  .l{text-align:left; position:sticky; left:0; background:#fff; z-index:1;}
+  thead .l{background:var(--surface-2); z-index:3;}
+  .gs{border-left:2px solid var(--line);}
+  td.on{color:var(--green); font-weight:800;}
+  td.off{color:#C7C7CC;}
+  td.num{font-variant-numeric:tabular-nums;}
+  tbody tr:hover td{background:var(--surface-2);}
+  .msg{font-size:12px; color:var(--muted); margin:8px 2px 0;}
+</style>
+</head>
+<body>
+<script>
+// Mode staging (demande explicite, 10/2026) : si l'URL de la page contient
+// ?staging=1, tous les appels fetch('/api/...') de la page reçoivent
+// automatiquement le même paramètre, pour que le Worker (index.js)
+// interroge la base Metabase Staging (id 4) au lieu de Production (id 3).
+// Remplace l'ancien switch cookie + bouton, retiré de toutes les pages.
+(function(){
+  var isStaging = new URLSearchParams(window.location.search).get('staging') === '1';
+  if (!isStaging) return;
+  var origFetch = window.fetch;
+  window.fetch = function(input, init){
+    try {
+      var isApiCall = (typeof input === 'string' && input.indexOf('/api/') !== -1)
+        || (input && input.url && input.url.indexOf('/api/') !== -1);
+      if (isApiCall) {
+        var url = typeof input === 'string' ? input : input.url;
+        url += (url.indexOf('?') === -1 ? '?' : '&') + 'staging=1';
+        input = typeof input === 'string' ? url : new Request(url, input);
+      }
+    } catch (e) {}
+    return origFetch.call(this, input, init);
+  };
+  document.addEventListener('DOMContentLoaded', function(){
+    var b = document.createElement('div');
+    b.textContent = '\u25C6 STAGING';
+    b.style.cssText = 'position:fixed;bottom:14px;right:14px;z-index:9999;'
+      + 'font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;font-weight:700;'
+      + 'padding:7px 12px;border-radius:2px;letter-spacing:.03em;pointer-events:none;'
+      + 'box-shadow:0 2px 8px rgba(0,0,0,.25);color:#fff;background:#E2173B;';
+    document.body.appendChild(b);
+  });
+})();
+</script>
+
+<header>
+  <div>
+    <h1>Droits d'accès <em>CozApp</em></h1>
+    <div class="sub">Administrateurs du back-office et rubriques auxquelles ils ont accès — données lues en direct</div>
+  </div>
+  <div class="reload">
+    <button id="reload" type="button">Recharger</button>
+    <span class="sync" id="sync">—</span>
+  </div>
+</header>
+<div class="error-banner" id="err"></div>
+
+<main>
+  <div class="kpis">
+    <div class="kpi"><div class="l">Administrateurs</div><div class="v" id="k-total">—</div></div>
+    <div class="kpi"><div class="l">Sans aucun droit</div><div class="v" id="k-sans">—</div></div>
+    <div class="kpi"><div class="l">Peuvent gérer les administrateurs</div><div class="v" id="k-gestion">—</div></div>
+  </div>
+
+  <div class="section-label"><span class="diamond"></span>Groupes d'accès : administrateurs ayant chaque droit</div>
+  <div class="cov" id="cov"></div>
+
+  <div class="section-label"><span class="diamond"></span>Droits par administrateur</div>
+  <div class="tools">
+    <input type="search" id="q" placeholder="Rechercher un e-mail" aria-label="Rechercher un e-mail">
+    <select id="fdroit" aria-label="Filtrer par droit"><option value="">Tous les droits</option></select>
+  </div>
+  <div class="wrap">
+    <table>
+      <thead>
+        <tr id="thead-groups"></tr>
+        <tr id="thead-cols"></tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+  <div class="msg" id="msg"></div>
+</main>
+
+<script>
+(function () {
+  // Un groupe = une famille de rubriques du back-office (/admin/...).
+  var GROUPS = [
+    { name: 'Salariés', items: [['salaries','Salariés'],['salaries_terrain','Terrain'],['salaries_bureau','Bureau'],['salaries_candidats','Candidats'],['fiches_paie','Fiches de paie'],['attestations_pole_emploi','Att. Pôle emploi']] },
+    { name: 'Activité', items: [['clients','Clients'],['missions','Missions'],['suivis','Suivis'],['dons','Dons'],['logements','Logements'],['habitations','Habitations'],['emplacements','Emplacements']] },
+    { name: 'Paramétrage', items: [['types_contrats','Types contrats'],['types_avenants','Types avenants'],['types_absences','Types absences'],['configuration_crisp','Config. Crisp']] },
+    { name: 'Administration', items: [['administrateurs','Administrateurs']] }
+  ];
+  var admins = [];
+  var $ = function (id) { return document.getElementById(id); };
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function buildStatic() {
+    var tg = $('thead-groups'), tc = $('thead-cols'), sel = $('fdroit');
+    var th = el('th', 'l'); th.colSpan = 2; tg.appendChild(th);
+    var c1 = el('th', 'l', 'E-mail'); tc.appendChild(c1);
+    tc.appendChild(el('th', null, 'Nb droits'));
+    GROUPS.forEach(function (g) {
+      var gh = el('th', 'gs', g.name); gh.colSpan = g.items.length; tg.appendChild(gh);
+      g.items.forEach(function (it, i) {
+        tc.appendChild(el('th', 'rot' + (i === 0 ? ' gs' : ''), it[1]));
+        sel.appendChild(new Option(g.name + ' – ' + it[1], it[0]));
+      });
+    });
+    tg.appendChild(el('th', 'gs'));
+    tc.appendChild(el('th', 'gs', 'Modifié le'));
+  }
+
+  function fmtDate(s) {
+    if (!s) return '';
+    var d = new Date(String(s).replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00'));
+    return isNaN(d) ? String(s).slice(0, 10) : d.toLocaleDateString('fr-FR');
+  }
+
+  function filtered() {
+    var q = $('q').value.trim().toLowerCase(), f = $('fdroit').value;
+    return admins.filter(function (a) {
+      return (!q || String(a.email).toLowerCase().indexOf(q) !== -1) && (!f || a.droits[f]);
+    });
+  }
+
+  function renderTable() {
+    var rows = filtered(), tb = $('tbody');
+    tb.textContent = '';
+    rows.forEach(function (a) {
+      var tr = el('tr');
+      tr.appendChild(el('td', 'l', a.email));
+      tr.appendChild(el('td', 'num', String(a.nb)));
+      GROUPS.forEach(function (g) {
+        g.items.forEach(function (it, i) {
+          var on = !!a.droits[it[0]];
+          tr.appendChild(el('td', (on ? 'on' : 'off') + (i === 0 ? ' gs' : ''), on ? '✓' : '·'));
+        });
+      });
+      tr.appendChild(el('td', 'num gs', fmtDate(a.maj)));
+      tb.appendChild(tr);
+    });
+    $('msg').textContent = rows.length + ' administrateur(s) affiché(s) sur ' + admins.length + ' — ✓ = droit accordé, · = refusé.';
+  }
+
+  function renderSummary() {
+    $('k-total').textContent = admins.length;
+    $('k-sans').textContent = admins.filter(function (a) { return a.nb === 0; }).length;
+    $('k-gestion').textContent = admins.filter(function (a) { return a.droits.administrateurs; }).length;
+    var cov = $('cov'); cov.textContent = '';
+    GROUPS.forEach(function (g) {
+      cov.appendChild(el('div', 'cov-group', g.name));
+      g.items.forEach(function (it) {
+        var n = admins.filter(function (a) { return a.droits[it[0]]; }).length;
+        var row = el('div', 'cov-row');
+        var tr = el('div', 'track'), bar = el('div', 'bar');
+        bar.style.width = (admins.length ? (100 * n / admins.length) : 0) + '%';
+        tr.appendChild(bar);
+        row.appendChild(el('span', null, it[1]));
+        row.appendChild(tr);
+        row.appendChild(el('span', 'n', n + ' / ' + admins.length));
+        cov.appendChild(row);
+      });
+    });
+  }
+
+  function load() {
+    var btn = $('reload'), err = $('err');
+    btn.disabled = true; btn.textContent = 'Chargement…';
+    err.classList.remove('show');
+    fetch('/api/droits-acces', { cache: 'no-store' })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
+      .then(function (res) {
+        if (res.status === 401) { window.location.reload(); return; }
+        if (!res.ok || res.j.error) throw new Error(res.j.error || ('HTTP ' + res.status));
+        admins = res.j.admins || [];
+        renderSummary(); renderTable();
+        $('sync').textContent = 'Données chargées à ' + new Date().toLocaleTimeString('fr-FR');
+      })
+      .catch(function (e) {
+        err.textContent = 'Le chargement a échoué : ' + e.message + '. Cliquez sur Recharger pour réessayer.';
+        err.classList.add('show');
+      })
+      .then(function () { btn.disabled = false; btn.textContent = 'Recharger'; });
+  }
+
+  buildStatic();
+  $('reload').addEventListener('click', load);
+  $('q').addEventListener('input', renderTable);
+  $('fdroit').addEventListener('input', renderTable);
+  load();
+})();
+</script>
+</body>
+</html>

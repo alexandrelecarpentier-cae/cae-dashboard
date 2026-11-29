@@ -52,7 +52,8 @@ import { isExcludedClient, buildMissionClientQuery, EXCLUDED_CLIENT_NAMES } from
 import { DIRECTION_SUIVI_SECTIONS, GRAINS as DIRECTION_SUIVI_GRAINS } from './lib/sql-direction-suivi.js';
 import { buildAnneQueries, parseAnneParams, ANNE_SECTIONS } from './lib/sql-anne.js';
 import { buildPlanningMissionsQuery, buildPlanningYearsQuery } from './lib/sql-planning.js';
-import { isPlanningPath, guardPlanning, isAnnePath, guardAnne, isPlanningDashPath, guardPlanningDash } from './lib/planning-auth.js';
+import { isPlanningPath, guardPlanning, isAnnePath, guardAnne, isPlanningDashPath, guardPlanningDash, isDroitsPath, guardDroits } from './lib/planning-auth.js';
+import { buildDroitsAccesQuery, flattenDroits } from './lib/sql-droits-acces.js';
 import { handleRhSuivi, handleRhExport, handleRhValues } from './lib/rh-cards.js';
 import { handleRrh } from './lib/rrh-api.js';
 
@@ -86,6 +87,10 @@ export default {
       const blocked = await guardPlanningDash(request, env);
       if (blocked) return blocked;
     }
+    if (isDroitsPath(url.pathname)) {
+      const blocked = await guardDroits(request, env);
+      if (blocked) return blocked;
+    }
     const stagingDbId = resolveDatabaseId(url);
     if (stagingDbId) env = { ...env, METABASE_DATABASE_ID: stagingDbId };
     try {
@@ -116,6 +121,7 @@ export default {
       if (url.pathname === '/api/rh-suivi') return await handleRhSuivi(url, env);
       if (url.pathname === '/api/rh-export') return await handleRhExport(url, env);
       if (url.pathname === '/api/rh-values') return await handleRhValues(url, env);
+      if (url.pathname === '/api/droits-acces') return await handleDroitsAcces(env);
       if (url.pathname === '/api/logo') return await handleLogo(url, env);
     } catch (err) {
       return jsonResponse({ error: 'worker_exception', message: String((err && err.stack) || err) }, 500);
@@ -1196,6 +1202,27 @@ async function handleChallenge(env) {
       runQuery(env, queries.activeRecruteurs),
     ]);
     return jsonResponse({ hourlyTop, dailyTop, weeklyTop, weeklyTeams, ageMoyenTop, activeRecruteurs });
+  } catch (e) {
+    return jsonResponse({ error: String(e.message || e) }, 502);
+  }
+}
+
+// ---------------------------------------------------------------
+// /api/droits-acces — droits des administrateurs CozApp (droit-acces-cozapp.html)
+// Protégée par mot de passe (guardDroits). Chargée à chaque appel, sans cache :
+// le bouton "Recharger" de la page relit la base à la demande.
+// ---------------------------------------------------------------
+async function handleDroitsAcces(env) {
+  const configError = requireConfig(env);
+  if (configError) return jsonResponse({ error: configError }, 500);
+  try {
+    const rows = await runQuery(env, buildDroitsAccesQuery());
+    const admins = rows.map((r) => {
+      const droits = flattenDroits(r.droits);
+      return { email: r.email, maj: r.maj, nb: Object.values(droits).filter(Boolean).length, droits };
+    });
+    admins.sort((a, b) => b.nb - a.nb || String(a.email).localeCompare(String(b.email)));
+    return jsonResponse({ admins });
   } catch (e) {
     return jsonResponse({ error: String(e.message || e) }, 502);
   }

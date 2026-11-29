@@ -149,3 +149,44 @@ export async function guardPlanningDash(request, env) {
   }
   return loginPage(false, 'Planning');
 }
+
+// ---------------------------------------------------------------
+// /droit-acces-cozapp (page + /api/droits-acces) : même mot de passe (secret
+// PLANNING_PASSWORD), cookie et portée de signature distincts. La page liste
+// les e-mails des administrateurs et leurs droits : elle ne doit pas être
+// publique. L'API répond 401 JSON sans session ; la page affiche le formulaire.
+// ---------------------------------------------------------------
+const DROITS_COOKIE = 'droits_auth';
+
+export function isDroitsPath(pathname) {
+  return /^\/droit-acces-cozapp(\.html|\/(index(\.html)?)?)?$/i.test(pathname) || pathname === '/api/droits-acces';
+}
+
+export async function guardDroits(request, env) {
+  const secret = env.PLANNING_PASSWORD;
+  const url = new URL(request.url);
+  const isApi = url.pathname === '/api/droits-acces';
+  if (!secret) {
+    return new Response('Accès indisponible : secret PLANNING_PASSWORD non configuré.', { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (await hasValidSession(request, secret, DROITS_COOKIE, 'droits')) return null;
+  if (isApi) {
+    return new Response(JSON.stringify({ error: 'non_authentifie' }), { status: 401, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
+  if (request.method === 'POST') {
+    let pwd = '';
+    try { pwd = String((await request.formData()).get('password') || ''); } catch (_) {}
+    if (!safeEqual(pwd, secret)) return loginPage(true, 'Droits d\'accès CozApp');
+    const exp = Math.floor(Date.now() / 1000) + MAX_AGE;
+    const token = `${exp}.${await sign(secret, `droits:${exp}`)}`;
+    return new Response(null, {
+      status: 303,
+      headers: {
+        Location: url.pathname + url.search,
+        'Set-Cookie': `${DROITS_COOKIE}=${token}; Max-Age=${MAX_AGE}; Path=/; HttpOnly; Secure; SameSite=Lax`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+  return loginPage(false, 'Droits d\'accès CozApp');
+}
