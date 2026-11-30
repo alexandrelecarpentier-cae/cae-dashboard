@@ -10,6 +10,7 @@
 // mission — une même personne peut avoir des rôles différents selon la
 // mission.
 import { excludeClientsClause } from './excluded-clients.js';
+import { VILLES } from './sql-anne.js';
 
 const STATUTS_VALIDES = "('nouveau','en_attente','transmis')";
 
@@ -248,18 +249,16 @@ flags as (
 )
 select
   (select ct.ville from utilisateur_informations_contact ct join u on ct.utilisateur_id = u.id limit 1) as ville_residence,
-  (select string_agg(v.ville, ', ' order by lower(v.ville)) from (
-    -- ville PRINCIPALE de chaque mission du salarié (contrat ou lot), et non les
-    -- villes de tous les emplacements (14/10/2026) ; une ville par nom (casse
-    -- ignorée), en préférant la graphie qui n'est pas tout en majuscules
-    select distinct on (lower(trim(m.ville_principale))) trim(m.ville_principale) as ville
+  (select string_agg(v.ville, ', ' order by v.ville) from (
+    -- villes de mission : même transformation que /anne (3 dernières lettres du code mission, suffixes SP/HYB ignorés,
+    -- converties en nom de ville du référentiel) ; les missions dont le code ne se termine pas par un code connu sont écartées
+    select distinct case upper(right(regexp_replace(m.code_mission, '(SP|HYB)$', ''), 3)) ${VILLES.map((v) => `when '${v[0]}' then '${v[1].replace(/'/g, "''")}'`).join(' ')} end as ville
     from missions m
     where m.id in (
       select c.mission_id from contrats c join u on c.utilisateur_id = u.id
       union
       select l.mission_id from lots l join u on l.utilisateur_id = u.id
-    ) and m.ville_principale is not null and trim(m.ville_principale) <> '' ${excludeClientsClause('m')}
-    order by lower(trim(m.ville_principale)), (trim(m.ville_principale) = upper(trim(m.ville_principale))), trim(m.ville_principale)
+    ) and upper(right(regexp_replace(m.code_mission, '(SP|HYB)$', ''), 3)) in (${VILLES.map((v) => `'${v[0]}'`).join(',')}) ${excludeClientsClause('m')}
   ) v) as villes_mission,
   (select s.permis_de_conduire from utilisateur_situations s join u on s.utilisateur_id = u.id order by s.updated_at desc nulls last limit 1) as permis,
   (select current_date - max(l.date) from lots l join u on l.utilisateur_id = u.id

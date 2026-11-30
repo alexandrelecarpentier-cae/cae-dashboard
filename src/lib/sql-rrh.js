@@ -4,10 +4,15 @@
 
 import { CODES_ABSENCE_IGNORES } from './sql-salarie.js';
 import { excludeClientsClause } from './excluded-clients.js';
+import { VILLES } from './sql-anne.js';
 
 const STATUTS = ['RD', 'RDC', 'RDE', 'RDE+', 'RE', 'RER', 'RERF', 'REF', 'RM'];
 const VILLE = "upper(right(regexp_replace(m.code_mission, '(SP|HYB)$', ''), 3))"; // 3 dernières lettres du code mission, suffixes SP / HYB ignorés
 const FIN = "'9999-12-31'";
+// Ville affichée = transformation du dashboard /anne : code (3 dernières lettres) → nom du référentiel (VILLES),
+// à défaut la ville principale de la mission, à défaut « NON RENSEIGNÉE ».
+const VILLE_CODES = VILLES.map((v) => `'${v[0]}'`).join(',');
+const VILLE_NOM = `(case when m.code_mission is null then null else (case ${VILLE} ${VILLES.map((v) => `when '${v[0]}' then '${v[1].replace(/'/g, "''")}'`).join(' ')} else coalesce(nullif(upper(trim(m.ville_principale)), ''), 'NON RENSEIGNÉE') end) end)`;
 
 const lit = (s) => "'" + String(s).replace(/'/g, "''") + "'";
 const dateOr = (s, fallback) => (/^\d{4}-\d{2}-\d{2}$/.test(s || '') ? s : fallback);
@@ -23,9 +28,9 @@ function ctx(p = {}) {
   // Exclusions du projet : clients de test / démo et missions de mobilisation (cf. excluded-clients.js).
   const f = { m: ` ${excludeClientsClause('m')}`, c: '' };
   if (p.mission) f.m += ` and m.code_mission = ${lit(p.mission)}`;
-  if (p.ville && /^[A-Za-z]{3}$/.test(p.ville)) f.m += ` and ${VILLE} = ${lit(p.ville.toUpperCase())}`;
+  if (p.ville && /^[\p{L} '’-]{2,40}$/u.test(p.ville)) f.m += ` and ${VILLE_NOM} = ${lit(p.ville.toUpperCase())}`;
   // f.mo : comme f.m, mais garde les contrats sans mission (CDI terrain) tant qu'on ne filtre pas sur une mission ou une ville
-  f.mo = (p.mission || (p.ville && /^[A-Za-z]{3}$/.test(p.ville))) ? f.m : ` and (m.id is null or (true ${f.m}))`;
+  f.mo = (p.mission || (p.ville && /^[\p{L} '’-]{2,40}$/u.test(p.ville))) ? f.m : ` and (m.id is null or (true ${f.m}))`;
   const st = String(p.statut || '').split(',').filter((s) => STATUTS.includes(s));
   if (st.length) f.c += ` and c.statut in (${st.map(lit).join(',')})`;
   if (p.nature === 'cdi' || p.nature === 'cdd') f.c += ` and c.nature_contrat = ${lit(p.nature)}`;
@@ -44,7 +49,7 @@ with c0 as (
   select c.*, min(c.date_debut) over (partition by c.utilisateur_id) as premiere_entree
   from contrats c where c.statut <> 'FRGEN')
 select c.id, c.utilisateur_id, c.statut, c.nature_contrat as nature, coalesce(m.code_mission, '(sans mission)') as mission,
-       ${VILLE} as ville, c.date_debut, c.date_fin, c.premiere_entree
+       ${VILLE_NOM} as ville, c.date_debut, c.date_fin, c.premiere_entree
 from c0 c left join missions m on m.id = c.mission_id
 where c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${du}' ${f.mo} ${f.c}
 order by c.date_debut`,
@@ -60,7 +65,7 @@ with lots_agg as (
   select utilisateur_id, mission_id, min(date) as premier_lot, count(*) as nb_lots
   from lots where date <= '${au}' and absence_id is null group by 1,2)
 select c.id, c.utilisateur_id, ${nom('ip')} as salarie, c.statut, c.nature_contrat as nature,
-       m.code_mission as mission, ${VILLE} as ville,
+       m.code_mission as mission, ${VILLE_NOM} as ville, m.date_debut as mission_debut,
        c.date_debut, c.date_fin, c.oneflow_status as statut_signature,
        c.created_at::date as date_envoi,
        case when c.oneflow_status = 'signe' then c.updated_at::date end as date_signature,
@@ -73,14 +78,14 @@ where c.statut <> 'FRGEN' and c.date_debut <= '${au}' and coalesce(c.date_fin, $
 order by c.date_debut desc limit 2000`,
     // salariés ayant travaillé (lot) sur une mission sans aucun contrat pour cette mission
     sans_contrat: `
-select l.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission, ${VILLE} as ville,
+select l.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission, ${VILLE_NOM} as ville, m.date_debut as mission_debut,
        min(l.date) as premier_lot, count(*) as nb_lots
 from lots l
 join missions m on m.id = l.mission_id
 ${JOIN_NOM('ip', 'l.utilisateur_id')}
 where l.date between '${du}' and '${au}' and l.absence_id is null ${f.m}
   and not exists (select 1 from contrats c where c.utilisateur_id = l.utilisateur_id and c.mission_id = l.mission_id)
-group by 1,2,3,4 order by 5 limit 1000`,
+group by 1,2,3,4,5 order by 6 limit 1000`,
   };
 }
 
@@ -89,7 +94,7 @@ function avenants(p) {
   const { du, au, f } = ctx(p);
   return {
     liste: `
-select a.id, c.id as contrat_id, c.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission, ${VILLE} as ville,
+select a.id, c.id as contrat_id, c.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission, ${VILLE_NOM} as ville,
        c.statut, t.libelle as type_avenant, a.oneflow_status as statut_signature,
        a.created_at::date as date_envoi,
        case when a.oneflow_status = 'signe' then a.updated_at::date end as date_signature,
@@ -200,12 +205,19 @@ select m.code_mission as mission, to_char(l.date,'YYYY-MM') as mois, (l.absence_
        count(*) as nb, round(sum(coalesce(a.duree_en_minutes,0))/60.0,1) as heures
 ${base}
 group by 1,2,3,4,5 order by 2 desc, 6 desc`,
+    // tous les lots de la période (présents et absents) avec leurs heures rémunérées ; filtrés ensuite côté page
     liste: `
 select l.id as lot_id, l.date, l.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission,
        t.code, t.libelle, (l.absence_id is not null) as qualifiee,
-       round(coalesce(a.duree_en_minutes,0)/60.0,1) as heures_absence, l.nombre_horaires_remuneration as heures_remunerees
-${base.replace('where l.date', JOIN_NOM('ip', 'l.utilisateur_id') + '\nwhere l.date')}
-order by (l.absence_id is not null), l.date desc limit 1000`,
+       round(coalesce(a.duree_en_minutes,0)/60.0,1) as heures_absence, coalesce(l.nombre_horaires_remuneration,0) as heures_remunerees
+from lots l
+join missions m on m.id = l.mission_id
+left join absences a on a.id = l.absence_id
+left join types_absences t on t.id = a.type_absence_id
+${JOIN_NOM('ip', 'l.utilisateur_id')}
+where l.date between '${du}' and '${au}' and l.date <= current_date
+  and (coalesce(l.heures_remuneration_completes, true) or l.date < current_date) ${f.m}
+order by l.date desc, m.code_mission limit 2000`,
   };
 }
 
@@ -214,7 +226,7 @@ function fpe(p) {
   const { du, au, f } = ctx(p);
   return {
     liste: `
-select a.id, c.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission, ${VILLE} as ville,
+select a.id, c.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission, ${VILLE_NOM} as ville,
        c.statut, c.nature_contrat as nature, t.categorie,
        case when t.libelle ilike '%employeur%' then 'employeur' when t.libelle ilike '%salari%' then 'salarie' else 'autre' end as initiateur,
        t.libelle as type_avenant, a.oneflow_status as statut_signature,
@@ -336,9 +348,10 @@ function missionsFiltre(p) {
   const { du, au, f } = ctx(p);
   return {
     liste: `
-select distinct m.code_mission as mission, ${VILLE} as ville
+select distinct m.code_mission as mission, ${VILLE_NOM} as ville
 from contrats c join missions m on m.id = c.mission_id
 where c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${du}' and c.statut <> 'FRGEN' ${f.m}
+  and ${VILLE} in (${VILLE_CODES}) -- missions dont le code ne se termine pas par un code ville connu : écartées
 order by 1 desc`,
   };
 }

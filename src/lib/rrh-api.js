@@ -21,7 +21,7 @@ export async function handleRrh(url, env) {
   const mission = url.searchParams.get('mission') || '';
   if (mission && !RE_CODE.test(mission)) return jsonResponse({ error: 'mission invalide' }, 400);
   const ville = url.searchParams.get('ville') || '';
-  if (ville && !/^[A-Za-z]{3}$/.test(ville)) return jsonResponse({ error: 'ville invalide' }, 400);
+  if (ville && !/^[\p{L} '’-]{2,40}$/u.test(ville)) return jsonResponse({ error: 'ville invalide' }, 400);
 
   const queries = buildRrhQueries(section, {
     du, au, mission, ville,

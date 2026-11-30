@@ -80,6 +80,7 @@
   .kpi.ok{border-left-color:var(--ok);} .kpi.ok .val{color:var(--ok);}
   .kpi.wa{border-left-color:var(--warn);} .kpi.wa .val{color:var(--warn);}
   .kpi.ko .val{color:var(--red);}
+  .kpi.clk{cursor:pointer;} .kpi.clk:hover{background:#EDEDEF;} .kpi.sel{outline:2px solid var(--red); outline-offset:-2px; background:#FFF3F5;}
 
   .card{background:#fff; border:1px solid var(--line); border-radius:var(--sharp); padding:14px 14px 12px; margin-bottom:10px;
     position:relative; overflow:hidden; box-shadow:0 1px 2px rgba(15,15,17,.03);}
@@ -185,7 +186,11 @@ const group = (arr, f) => { const m = new Map(); arr.forEach((x) => { const k = 
 // grades : RDE+ → RDE ; RE / RER / RERF / REF → RE (convention /indicateurs)
 const grade = (s) => (s === 'RDE+' ? 'RDE' : ['RE', 'RER', 'RERF', 'REF'].includes(s) ? 'RE' : s || '—');
 const sec = (t, n) => `<div class="section-label"><span class="diamond"></span>${t}</div>${n ? `<div class="section-sub">${n}</div>` : ''}`;
-const kpi = (v, label, tip, cls = '') => `<div class="kpi ${cls}" title="${esc(tip || '')}"><div class="val">${esc(v)}</div><div class="lbl">${esc(label)}</div></div>`;
+// filtres cliquables : un indicateur avec une clé (key) filtre la liste de l'onglet ; un second clic retire le filtre
+const FLT = {}, ABS = { pres: '', type: '' };
+const DEF = { dossiers: 'incomplets' };
+const cf = () => (cur === 'absences' ? ABS.pres : FLT[cur] === undefined ? DEF[cur] || '' : FLT[cur]);
+const kpi = (v, label, tip, cls = '', key) => `<div class="kpi ${cls} ${key ? 'clk' : ''} ${key && cf() === (key === 'tous' && cur === 'absences' ? '' : key) ? 'sel' : ''}" ${key ? `data-flt="${key}"` : ''} title="${esc((tip || '') + (key ? ' Cliquer pour filtrer la liste.' : ''))}"><div class="val">${esc(v)}</div><div class="lbl">${esc(label)}</div></div>`;
 const grid = (items) => `<div class="kpi-scroll">${items.join('')}</div>`;
 const note = (t, wa) => `<div class="note ${wa ? 'wa' : ''}">${t}</div>`;
 const card = (inner) => `<div class="card"><div class="card-inner">${inner}</div></div>`;
@@ -224,7 +229,16 @@ const TABS = [
   ['cdi', 'CDI terrain', rCdi], ['dossiers', 'Dossiers salariés', rDossiers], ['absences', 'Absences', rAbsences],
   ['fpe', 'FPE & ruptures', rFpe], ['acomptes', 'Acomptes & saisies', rAcomptes], ['titres', 'Titres-restaurant', rTitres], ['visites', 'Visites médicales', rVisites],
 ];
-let cur = 'effectifs';
+let cur = 'effectifs'; const LAST = {};
+function draw() { const t = TABS.find((x) => x[0] === cur); if (LAST[cur]) $('view').innerHTML = t[2](LAST[cur]); }
+$('view').onclick = (e) => {
+  const el = e.target.closest && e.target.closest('[data-flt]'); if (!el) return;
+  let key = el.dataset.flt;
+  if (cur === 'absences') ABS.pres = (key === 'tous' || ABS.pres === key) ? '' : key;
+  else FLT[cur] = cf() === key ? '' : key;
+  draw();
+};
+$('view').onchange = (e) => { const w = e.target.dataset && e.target.dataset.abs; if (w) { ABS[w] = e.target.value; draw(); } };
 $('tabs').innerHTML = TABS.map((t) => `<span class="quick-tag" data-t="${t[0]}">${t[1]}</span>`).join('');
 $('tabs').onclick = (e) => { const t = e.target.dataset && e.target.dataset.t; if (t) { cur = t; show(); } };
 async function show() {
@@ -233,7 +247,8 @@ async function show() {
   $('view').classList.add('hidden'); $('state').classList.remove('hidden'); $('state').textContent = 'Chargement des données depuis Metabase…';
   const t = TABS.find((x) => x[0] === cur);
   try {
-    $('view').innerHTML = t[2](await api(cur));
+    LAST[cur] = await api(cur);
+    $('view').innerHTML = t[2](LAST[cur]);
     $('state').classList.add('hidden'); $('view').classList.remove('hidden');
     $('syncTime').textContent = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
     $('liveDiamond').classList.remove('off');
@@ -286,62 +301,70 @@ function rEffectifs(j) {
 
 // ---------- Contrats ----------
 function rContrats(j) {
-  const L = j.data.liste, S = j.data.sans_contrat;
-  const env = cnt(L, (r) => r.statut_signature === 'publie' || r.statut_signature === 'signe');
-  const sig = cnt(L, (r) => r.statut_signature === 'signe'), att = cnt(L, (r) => r.statut_signature === 'publie'), err = cnt(L, (r) => r.statut_signature === 'erreur');
-  const sansSignature = L.filter((r) => r.statut_signature !== 'signe' && Number(r.nb_lots) > 0);
-  const parMission = [...group(L, (r) => r.mission)].map(([m, rs]) => ({
-    mission: m, n: rs.length, sig: cnt(rs, (r) => r.statut_signature === 'signe'), att: cnt(rs, (r) => r.statut_signature === 'publie'), lots: sum(rs, 'nb_lots'), rows: rs,
+  const L = j.data.liste, S = j.data.sans_contrat, k = cf();
+  const PRED = { tous: () => true, env: (r) => r.statut_signature === 'publie' || r.statut_signature === 'signe', sig: (r) => r.statut_signature === 'signe', att: (r) => r.statut_signature === 'publie', err: (r) => r.statut_signature === 'erreur' };
+  const LAB = { tous: 'Contrats attendus', env: 'Envoyés', sig: 'Signés', att: 'En attente de signature', err: 'Erreurs d’envoi', non: 'Non générés' };
+  const env = cnt(L, PRED.env), sig = cnt(L, PRED.sig), att = cnt(L, PRED.att), err = cnt(L, PRED.err);
+  const colsC = [{ l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Début mission', f: (r) => fr(r.mission_debut) }, { l: 'Grade', f: (r) => esc(grade(r.statut)) }, { k: 'nature', l: 'Type' }, { l: 'Début', f: (r) => fr(r.date_debut) }, { l: 'Fin', f: (r) => fr(r.date_fin) },
+    { l: 'Signature', f: (r) => sigTag(r.statut_signature) }, { l: 'Envoyé le', f: (r) => fr(r.date_envoi) }, { l: 'Signé le', f: (r) => fr(r.date_signature) }, { l: 'Premier lot', f: (r) => fr(r.premier_lot) }];
+  const colsS = [{ l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Début mission', f: (r) => fr(r.mission_debut) }, { l: 'Premier lot', f: (r) => fr(r.premier_lot) }, { k: 'nb_lots', l: 'Lots', n: 1 }];
+  const pred = k && PRED[k] ? PRED[k] : () => true;
+  const parMission = [...group(L.filter(pred), (r) => r.mission)].map(([m, rs]) => ({
+    mission: m, debut: rs[0].mission_debut, n: rs.length, sig: cnt(rs, PRED.sig), att: cnt(rs, PRED.att), lots: sum(rs, 'nb_lots'), rows: rs,
   })).sort((a, b) => (b.n - b.sig) - (a.n - a.sig));
-  const detail = (rs) => table([
-    { l: 'Salarié', f: people }, { k: 'statut', l: 'Statut' }, { k: 'nature', l: 'Type' }, { l: 'Début', f: (r) => fr(r.date_debut) }, { l: 'Fin', f: (r) => fr(r.date_fin) },
-    { l: 'Signature', f: (r) => sigTag(r.statut_signature) }, { l: 'Envoyé le', f: (r) => fr(r.date_envoi) }, { l: 'Signé le', f: (r) => fr(r.date_signature) }, { l: 'Premier lot', f: (r) => fr(r.premier_lot) },
-  ], rs);
-  return truncNote(j) + sec('Indicateurs globaux') + grid([
-    kpi(L.length + S.length, 'Contrats attendus', 'Contrats générés + salariés ayant travaillé sans aucun contrat.'),
-    kpi(env, 'Envoyés', 'Contrats publiés pour signature.'),
-    kpi(sig, 'Signés', '', 'ok'), kpi(att, 'En attente de signature', 'Envoyés mais pas encore signés.', att ? 'wa' : ''),
-    kpi(S.length, 'Non générés', 'Salariés avec des lots sur une mission mais aucun contrat pour cette mission.', S.length ? 'ko' : ''),
-    kpi(pct(sig, env), 'Taux de signature', 'Signés ÷ envoyés.'), kpi(err, 'Erreurs d’envoi', '', err ? 'ko' : ''),
-  ]) + sec('À contrôler : mission commencée sans contrat signé')
-    + table([{ l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Signature', f: (r) => sigTag(r.statut_signature) }, { l: 'Début contrat', f: (r) => fr(r.date_debut) }, { l: 'Premier lot', f: (r) => fr(r.premier_lot) }, { k: 'nb_lots', l: 'Lots', n: 1 }], sansSignature)
-    + sec('Sans aucun contrat') + table([{ l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Premier lot', f: (r) => fr(r.premier_lot) }, { k: 'nb_lots', l: 'Lots', n: 1 }], S)
-    + sec('Par mission', 'Cliquer une mission pour voir le détail.') + card(parMission.map((m) => `<details><summary>${esc(m.mission)} — ${m.n} contrats, ${m.sig} signés, ${m.att} en attente, ${m.lots} lots</summary>${detail(m.rows)}</details>`).join(''))
+  const sansSignature = L.filter((r) => r.statut_signature !== 'signe' && Number(r.nb_lots) > 0);
+  let liste = '';
+  if (k) liste = sec(`Liste filtrée : ${LAB[k]}`, 'Cliquer à nouveau sur l’indicateur pour retirer le filtre.') + (k === 'non' ? table(colsS, S) : table(colsC, L.filter(pred)));
+  else liste = sec('À contrôler : mission commencée sans contrat signé') + table(colsC, sansSignature) + sec('Sans aucun contrat') + table(colsS, S);
+  return truncNote(j) + sec('Indicateurs globaux', 'Cliquer sur un indicateur pour filtrer la liste.') + grid([
+    kpi(L.length + S.length, 'Contrats attendus', 'Contrats générés + salariés ayant travaillé sans aucun contrat.', '', 'tous'),
+    kpi(env, 'Envoyés', 'Contrats publiés pour signature.', '', 'env'),
+    kpi(sig, 'Signés', '', 'ok', 'sig'), kpi(att, 'En attente de signature', 'Envoyés mais pas encore signés.', att ? 'wa' : '', 'att'),
+    kpi(S.length, 'Non générés', 'Salariés avec des lots sur une mission mais aucun contrat pour cette mission.', S.length ? 'ko' : '', 'non'),
+    kpi(pct(sig, env), 'Taux de signature', 'Signés ÷ envoyés.'), kpi(err, 'Erreurs d’envoi', '', err ? 'ko' : '', 'err'),
+  ]) + liste
+    + sec('Par mission', 'Cliquer une mission pour voir le détail. Entre parenthèses : date de début de la mission.')
+    + card(parMission.length ? parMission.map((m) => `<details><summary>${esc(m.mission)} (début ${fr(m.debut)}) — ${m.n} contrats, ${m.sig} signés, ${m.att} en attente, ${m.lots} lots</summary>${table(colsC, m.rows)}</details>`).join('') : '<div class="empty">Rien à signaler.</div>')
     + note('Les dates d’envoi et de signature sont les dates de création et de dernière mise à jour du contrat (l’application ne conserve pas de date de signature dédiée).');
 }
 
 // ---------- Avenants ----------
 function rAvenants(j) {
-  const L = j.data.liste;
-  const non = cnt(L, (r) => !r.statut_signature), sig = cnt(L, (r) => r.statut_signature === 'signe'), att = cnt(L, (r) => r.statut_signature === 'publie');
-  const env = sig + att;
-  const parMission = [...group(L, (r) => r.mission)].map(([m, rs]) => ({ mission: m, n: rs.length, sig: cnt(rs, (r) => r.statut_signature === 'signe'), att: cnt(rs, (r) => r.statut_signature === 'publie'), non: cnt(rs, (r) => !r.statut_signature) })).sort((a, b) => (b.att + b.non) - (a.att + a.non));
-  return truncNote(j) + sec('Indicateurs globaux') + grid([
-    kpi(L.length, 'Avenants créés', 'Avenants créés sur la période.'), kpi(env, 'Envoyés', 'Publiés pour signature.'), kpi(sig, 'Signés', '', 'ok'),
-    kpi(att, 'En attente de signature', '', att ? 'wa' : ''), kpi(non, 'Non envoyés', 'Avenants nécessaires qui n’ont pas été envoyés au salarié.', non ? 'ko' : ''), kpi(pct(sig, env), 'Taux de signature', 'Signés ÷ envoyés.'),
+  const L = j.data.liste, k = cf();
+  const PRED = { tous: () => true, env: (r) => r.statut_signature === 'publie' || r.statut_signature === 'signe', sig: (r) => r.statut_signature === 'signe', att: (r) => r.statut_signature === 'publie', non: (r) => !r.statut_signature };
+  const LAB = { tous: 'Avenants créés', env: 'Envoyés', sig: 'Signés', att: 'En attente de signature', non: 'Non envoyés' };
+  const non = cnt(L, PRED.non), sig = cnt(L, PRED.sig), att = cnt(L, PRED.att), env = sig + att;
+  const parMission = [...group(L, (r) => r.mission)].map(([m, rs]) => ({ mission: m, n: rs.length, sig: cnt(rs, PRED.sig), att: cnt(rs, PRED.att), non: cnt(rs, PRED.non) })).sort((a, b) => (b.att + b.non) - (a.att + a.non));
+  const rows = k && PRED[k] ? L.filter(PRED[k]) : L;
+  return truncNote(j) + sec('Indicateurs globaux', 'Cliquer sur un indicateur pour filtrer la liste.') + grid([
+    kpi(L.length, 'Avenants créés', 'Avenants créés sur la période.', '', 'tous'), kpi(env, 'Envoyés', 'Publiés pour signature.', '', 'env'), kpi(sig, 'Signés', '', 'ok', 'sig'),
+    kpi(att, 'En attente de signature', '', att ? 'wa' : '', 'att'), kpi(non, 'Non envoyés', 'Avenants nécessaires qui n’ont pas été envoyés au salarié.', non ? 'ko' : '', 'non'), kpi(pct(sig, env), 'Taux de signature', 'Signés ÷ envoyés.'),
   ]) + sec('Par mission') + table([{ k: 'mission', l: 'Mission' }, { k: 'n', l: 'Avenants', n: 1 }, { k: 'sig', l: 'Signés', n: 1 }, { k: 'att', l: 'En attente', n: 1 }, { k: 'non', l: 'Non envoyés', n: 1 }], parMission)
-    + sec('Liste nominative') + table([{ l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { k: 'type_avenant', l: 'Avenant' }, { l: 'Statut', f: (r) => sigTag(r.statut_signature) }, { l: 'Envoyé le', f: (r) => fr(r.date_envoi) }, { l: 'Signé le', f: (r) => fr(r.date_signature) }], L);
+    + sec(k ? `Liste filtrée : ${LAB[k]}` : 'Liste nominative', k ? 'Cliquer à nouveau sur l’indicateur pour retirer le filtre.' : '') + table([{ l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { k: 'type_avenant', l: 'Avenant' }, { l: 'Statut', f: (r) => sigTag(r.statut_signature) }, { l: 'Envoyé le', f: (r) => fr(r.date_envoi) }, { l: 'Signé le', f: (r) => fr(r.date_signature) }], rows);
 }
 
 // ---------- CDI terrain ----------
 function rCdi(j) {
-  const L = j.data.liste, M = group(j.data.missions, (r) => r.utilisateur_id);
-  // Taux d'absence : définition /indicateurs (codes ignorés écartés du calcul)
+  const L = j.data.liste, M = group(j.data.missions, (r) => r.utilisateur_id), k = cf();
+  // Taux d'absence : définition /indicateurs (codes neutres écartés du calcul)
   const stats = (id) => { const ms = M.get(id) || []; const lots = sum(ms, 'nb_lots'), ign = sum(ms, 'nb_ignorees'), ab = sum(ms, 'nb_absences'); return { ms, lots, ab, base: lots - ign }; };
   const alerte = (s) => CDI_REGLES.tauxAbsenceMax != null && s.base > 0 && (100 * s.ab) / s.base > CDI_REGLES.tauxAbsenceMax;
-  const rows = L.map((r) => ({ ...r, s: stats(r.utilisateur_id) }));
-  return sec('Indicateurs globaux') + grid([kpi(L.length, 'CDI terrain en cours', `Au ${fr($('au').value)}, hors FRGEN.`), kpi(cnt(rows, (r) => alerte(r.s)), 'CDI en alerte', CDI_REGLES.tauxAbsenceMax == null ? 'Règles d’alerte à définir avec le service RH.' : 'Taux d’absence au-dessus du seuil.', 'ko')])
+  const all = L.map((r) => ({ ...r, s: stats(r.utilisateur_id) }));
+  const rows = k === 'alerte' ? all.filter((r) => alerte(r.s)) : all;
+  return sec('Indicateurs globaux', 'Cliquer sur un indicateur pour filtrer la liste.') + grid([kpi(L.length, 'CDI terrain en cours', `Au ${fr($('au').value)}, hors FRGEN.`, '', 'tous'), kpi(cnt(all, (r) => alerte(r.s)), 'CDI en alerte', CDI_REGLES.tauxAbsenceMax == null ? 'Règles d’alerte à définir avec le service RH.' : 'Taux d’absence au-dessus du seuil.', 'ko', 'alerte')])
     + (CDI_REGLES.tauxAbsenceMax == null ? note('Les alertes s’activeront dès que les règles (seuil de taux d’absence, etc.) seront renseignées en haut de la page (CDI_REGLES).', true) : '')
-    + sec('Liste des CDI', 'Cliquer un salarié pour voir ses missions. Taux d’absence : définition /indicateurs.') + card(rows.map((r) => `<details><summary>${people(r)} — ${esc(grade(r.statut))}, entré le ${fr(r.entree)} · ${r.s.ms.length} missions · taux d’absence ${pct(r.s.ab, r.s.base)} ${alerte(r.s) ? tag('Alerte', 'ko') : ''}</summary>`
-      + table([{ k: 'mission', l: 'Mission' }, { l: 'Du', f: (x) => fr(x.debut) }, { l: 'Au', f: (x) => fr(x.fin) }, { k: 'nb_lots', l: 'Lots', n: 1 }, { k: 'nb_absences', l: 'Absences', n: 1 }, { l: 'Taux d’absence', n: 1, f: (x) => pct(Number(x.nb_absences), Number(x.nb_lots) - Number(x.nb_ignorees)) }, { k: 'heures_rue', l: 'Heures de rue', n: 1 }], r.s.ms) + '</details>').join(''));
+    + sec(k === 'alerte' ? 'Liste filtrée : CDI en alerte' : 'Liste des CDI', 'Cliquer un salarié pour voir ses missions. Taux d’absence : définition /indicateurs.') + card(rows.length ? rows.map((r) => `<details><summary>${people(r)} — ${esc(grade(r.statut))}, entré le ${fr(r.entree)} · ${r.s.ms.length} missions · taux d’absence ${pct(r.s.ab, r.s.base)} ${alerte(r.s) ? tag('Alerte', 'ko') : ''}</summary>`
+      + table([{ k: 'mission', l: 'Mission' }, { l: 'Du', f: (x) => fr(x.debut) }, { l: 'Au', f: (x) => fr(x.fin) }, { k: 'nb_lots', l: 'Lots', n: 1 }, { k: 'nb_absences', l: 'Absences', n: 1 }, { l: 'Taux d’absence', n: 1, f: (x) => pct(Number(x.nb_absences), Number(x.nb_lots) - Number(x.nb_ignorees)) }, { k: 'heures_rue', l: 'Heures de rue', n: 1 }], r.s.ms) + '</details>').join('') : '<div class="empty">Rien à signaler.</div>');
 }
 
 // ---------- Dossiers ----------
 function rDossiers(j) {
-  const L = j.data.liste.map((r) => ({ ...r, manq: Array.isArray(r.manquants) ? r.manquants : [] }));
+  const L = j.data.liste.map((r) => ({ ...r, manq: Array.isArray(r.manquants) ? r.manquants : [] })), k = cf();
   const inc = L.filter((r) => r.manq.length);
-  return sec('Indicateurs globaux') + grid([kpi(L.length, 'Salariés en contrat', ''), kpi(L.length - inc.length, 'Dossiers complets', '', 'ok'), kpi(inc.length, 'Dossiers incomplets', '', inc.length ? 'ko' : ''), kpi(pct(L.length - inc.length, L.length), 'Taux de complétude', 'Dossiers complets ÷ salariés en contrat.')])
-    + sec('Dossiers incomplets') + table([{ l: 'Salarié', f: people }, { l: 'Éléments manquants', f: (r) => r.manq.map((m) => tag(m, 'ko')).join('') }], inc, 'Tous les dossiers sont complets.')
+  const rows = k === 'incomplets' ? inc : k === 'complets' ? L.filter((r) => !r.manq.length) : L;
+  const LAB = { incomplets: 'Dossiers incomplets', complets: 'Dossiers complets', '': 'Tous les salariés en contrat' };
+  return sec('Indicateurs globaux', 'Cliquer sur un indicateur pour filtrer la liste.') + grid([kpi(L.length, 'Salariés en contrat', '', '', 'tous'), kpi(L.length - inc.length, 'Dossiers complets', '', 'ok', 'complets'), kpi(inc.length, 'Dossiers incomplets', '', inc.length ? 'ko' : '', 'incomplets'), kpi(pct(L.length - inc.length, L.length), 'Taux de complétude', 'Dossiers complets ÷ salariés en contrat.')])
+    + sec(`Liste : ${LAB[k] || LAB['']}`) + table([{ l: 'Salarié', f: people }, { l: 'Dossier', f: (r) => r.manq.length ? tag('Incomplet', 'ko') : tag('Complet', 'ok') }, { l: 'Éléments manquants', f: (r) => r.manq.map((m) => tag(m, 'ko')).join('') }], rows, 'Aucun dossier dans cette catégorie.')
     + note('Règles provisoires : n° de sécurité sociale (13 ou 15 chiffres), RIB, date et lieu de naissance, pièce d’identité (carte, passeport ou titre de séjour). La liste officielle des pièces essentielles reste à valider par le service RH.', true);
 }
 
@@ -354,69 +377,91 @@ function rAbsences(j) {
   const parMission = [...group(P, (r) => r.mission)].map(([m, rs]) => ({ m, q: sum(rs.filter((r) => r.qualifiee), 'nb'), nq: sum(rs.filter((r) => !r.qualifiee), 'nb'), h: Math.round(sum(rs, 'heures') * 10) / 10 })).sort((a, b) => b.nq - a.nq);
   const lots = sum(T, 'lots'), pres = sum(T, 'presents'), ign = sum(T, 'ignorees'), abs = sum(T, 'absences');
   const tauxM = T.map((r) => ({ ...r, tp: pct(Number(r.presents), Number(r.lots), 100), ta: pct(Number(r.absences), Number(r.lots) - Number(r.ignorees)) }));
-  return truncNote(j) + sec('Indicateurs globaux', 'Taux de présence et taux d’absence : mêmes définitions que /indicateurs. Journée en cours ignorée tant que ses heures ne sont pas complétées.') + grid([
-    kpi(nf(lots), 'Nb lots', 'Journées prévues (un lot = un salarié × une journée × une mission).'),
-    kpi(pct(pres, lots, 100), 'Taux de présence', 'Journées présentes (au moins 1 h rémunérée) ÷ journées prévues, 100 % maximum.'),
-    kpi(pct(abs, lots - ign), 'Taux d’absence', 'Journées sans heure payée avec un code d’absence ÷ journées prévues. Les codes « neutres » (maladie, congés payés, maternité, formation, férié…) sont écartés du calcul.'),
-    kpi(sum(q, 'nb'), 'Absences qualifiées', 'Un code d’absence est renseigné.', 'ok'),
-    kpi(sum(nq, 'nb'), 'À qualifier', 'Journées d’absence sans code : à traiter par les RH.', sum(nq, 'nb') ? 'wa' : ''),
+  // liste de toutes les journées : filtres présence + type d'absence
+  const h = (r) => Number(r.heures_remunerees || 0);
+  const PRES = {
+    '': () => true, present: (r) => h(r) > 0, absent: (r) => h(r) === 0, qualifiee: (r) => r.qualifiee, aqualifier: (r) => !r.qualifiee && h(r) < 7,
+  };
+  const PLAB = { '': 'Toutes les journées', present: 'Présent (heures rémunérées > 0)', absent: 'Absent (0 h rémunérée)', qualifiee: 'Avec une absence saisie', aqualifier: 'Absence à qualifier (< 7 h, sans code)' };
+  const types = uniq(L.filter((r) => r.code).map((r) => `${r.code}|${r.libelle || ''}`)).sort();
+  const sel = (what, opts, val) => `<div class="filter-field" style="width:260px;"><div class="filter-label">${what === 'pres' ? 'Présence' : 'Type d’absence'}</div><select class="control" data-abs="${what}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+  const rows = L.filter((r) => (PRES[ABS.pres] || PRES['']) (r) && (!ABS.type || (ABS.type === '_none' ? !r.code : r.code === ABS.type)));
+  return truncNote(j) + sec('Indicateurs globaux', 'Taux de présence, taux d’absence et Nb lots : définitions de /indicateurs. Cliquer sur un indicateur pour filtrer la liste des journées.') + grid([
+    kpi(nf(lots), 'Nb lots', 'Journées prévues (un lot = un salarié × une journée × une mission). Cliquer pour tout afficher.', '', 'tous'),
+    kpi(pct(pres, lots, 100), 'Taux de présence', 'Journées présentes (au moins 1 h rémunérée) ÷ journées prévues, 100 % maximum.', '', 'present'),
+    kpi(pct(abs, lots - ign), 'Taux d’absence', 'Journées sans heure payée avec un code d’absence ÷ journées prévues. Les codes « neutres » (maladie, congés payés, maternité, formation, férié…) sont écartés du calcul. Cliquer pour voir les journées à 0 h rémunérée.', '', 'absent'),
+    kpi(sum(q, 'nb'), 'Absences qualifiées', 'Un code d’absence est renseigné.', 'ok', 'qualifiee'),
+    kpi(sum(nq, 'nb'), 'À qualifier', 'Journées d’absence sans code : à traiter par les RH.', sum(nq, 'nb') ? 'wa' : '', 'aqualifier'),
     kpi(Math.round(sum(P, 'heures')), 'Heures d’absence', 'Total des absences saisies.'),
-  ]) + sec('Taux par mission') + table([{ k: 'mission', l: 'Mission' }, { k: 'lots', l: 'Lots', n: 1 }, { k: 'presents', l: 'Présents', n: 1 }, { k: 'tp', l: 'Taux de présence', n: 1 }, { k: 'absences', l: 'Absences', n: 1 }, { k: 'ta', l: 'Taux d’absence', n: 1 }], tauxM)
+  ]) + sec('Journées de travail', 'Toutes les journées de la période avec leurs heures rémunérées ; filtrer par présence et par type d’absence.')
+    + `<div class="filter-row" style="margin-bottom:10px;">${sel('pres', Object.entries(PLAB), ABS.pres)}${sel('type', [['', 'Tous les types'], ['_none', 'Sans code d’absence'], ...types.map((t) => [t.split('|')[0], `${t.split('|')[0]} · ${t.split('|')[1]}`])], ABS.type)}</div>`
+    + `<div class="section-sub">${nf(rows.length)} journée${rows.length > 1 ? 's' : ''} affichée${rows.length > 1 ? 's' : ''} sur ${nf(L.length)} chargées.</div>`
+    + table([{ l: 'Date', f: (r) => fr(r.date) }, { l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { k: 'heures_remunerees', l: 'Heures rémunérées', n: 1 }, { l: 'Présence', f: (r) => (h(r) > 0 ? tag('Présent', 'ok') : tag('Absent', 'wa')) }, { l: 'Absence', f: (r) => (r.qualifiee ? tag(`${r.code} · ${r.libelle}`, 'ok') : h(r) < 7 ? tag('À qualifier', 'wa') : '') }, { k: 'heures_absence', l: 'Heures d’absence', n: 1 }, { l: 'Lot', f: (r) => `<a href="${LOT_URL}${esc(r.lot_id)}" target="_blank" rel="noopener">Ouvrir le lot</a>` }], rows, 'Aucune journée pour ces filtres.')
+    + sec('Taux par mission') + table([{ k: 'mission', l: 'Mission' }, { k: 'lots', l: 'Lots', n: 1 }, { k: 'presents', l: 'Présents', n: 1 }, { k: 'tp', l: 'Taux de présence', n: 1 }, { k: 'absences', l: 'Absences', n: 1 }, { k: 'ta', l: 'Taux d’absence', n: 1 }], tauxM)
     + sec('Par code d’absence', 'Journées avec absence saisie ou moins de 7 h rémunérées (liste de travail pour la qualification).') + table([{ k: 'g', l: 'Code · libellé' }, { k: 'nb', l: 'Journées', n: 1 }, { k: 'h', l: 'Heures', n: 1 }], par)
     + sec('Qualification par mission') + table([{ k: 'm', l: 'Mission' }, { k: 'q', l: 'Qualifiées', n: 1 }, { k: 'nq', l: 'À qualifier', n: 1 }, { k: 'h', l: 'Heures', n: 1 }], parMission)
-    + sec('Lots à qualifier (les plus récents)') + table([{ l: 'Date', f: (r) => fr(r.date) }, { l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Absence', f: (r) => r.qualifiee ? tag(`${r.code} · ${r.libelle}`, 'ok') : tag('À qualifier', 'wa') }, { k: 'heures_remunerees', l: 'Heures rémunérées', n: 1 }, { l: 'Lot', f: (r) => `<a href="${LOT_URL}${esc(r.lot_id)}" target="_blank" rel="noopener">Ouvrir le lot</a>` }], L)
     + (Object.keys(ABSENCE_GROUPES).length ? '' : note('Le regroupement des codes d’absence est à confirmer par le service RH : en attendant, chaque code est affiché avec son libellé.', true));
 }
 
 // ---------- FPE et ruptures ----------
 function rFpe(j) {
-  const L = j.data.liste, contrats = sum(j.data.base, 'contrats');
+  const L = j.data.liste, contrats = sum(j.data.base, 'contrats'), k = cf();
   const F = L.filter((r) => r.categorie === 'fin_period_essai'), R = L.filter((r) => r.categorie === 'rupture');
   const dc = (a) => uniq(a.map((r) => r.contrat_id)).length; // un contrat n'est compté qu'une fois
   const st = (a, s) => cnt(a, (r) => r.statut_signature === s);
+  const PF = { tous: () => true, employeur: (r) => r.initiateur === 'employeur', salarie: (r) => r.initiateur === 'salarie', signe: (r) => r.statut_signature === 'signe', publie: (r) => r.statut_signature === 'publie' };
+  const PR = { r_tous: () => true, r_signe: (r) => r.statut_signature === 'signe', r_publie: (r) => r.statut_signature === 'publie' };
+  const LAB = { tous: 'Toutes les FPE', employeur: 'FPE à l’initiative de l’employeur', salarie: 'FPE à l’initiative du salarié', signe: 'FPE signées', publie: 'FPE en attente de signature', r_tous: 'Toutes les ruptures', r_signe: 'Ruptures signées', r_publie: 'Ruptures en attente de signature' };
+  const Ff = PF[k] ? F.filter(PF[k]) : F, Rf = PR[k] ? R.filter(PR[k]) : R;
   const dim = (a, f, label) => table([{ k: 'x', l: label }, { k: 'n', l: 'Nombre', n: 1 }, { k: 'e', l: 'Employeur', n: 1 }, { k: 's', l: 'Salarié', n: 1 }], [...group(a, f)].map(([x, rs]) => ({ x: x || '—', n: dc(rs), e: dc(rs.filter((r) => r.initiateur === 'employeur')), s: dc(rs.filter((r) => r.initiateur === 'salarie')) })).sort((p, q) => q.n - p.n));
-  const liste = (a) => table([{ l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { k: 'statut', l: 'Statut' }, { l: 'Initiative', f: (r) => r.initiateur === 'employeur' ? 'Employeur' : r.initiateur === 'salarie' ? 'Salarié' : '—' }, { l: 'Signature', f: (r) => sigTag(r.statut_signature) }, { l: 'Envoyé le', f: (r) => fr(r.date_envoi) }, { l: 'Signé le', f: (r) => fr(r.date_signature) }, { k: 're', l: 'RE' }, { k: 'rm', l: 'RM' }], a);
-  return truncNote(j) + sec('Fins de période d’essai', 'Avenants signés ou publiés (les erreurs d’envoi ne comptent pas). Taux de FPE : même définition que /rh et /direction.') + grid([
-    kpi(dc(F), 'Nb FPE total', 'Contrats avec un avenant de fin de période d’essai signé ou publié (même règle que le badge FPE).'),
+  const liste = (a) => table([{ l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Grade', f: (r) => esc(grade(r.statut)) }, { l: 'Initiative', f: (r) => r.initiateur === 'employeur' ? 'Employeur' : r.initiateur === 'salarie' ? 'Salarié' : '—' }, { l: 'Signature', f: (r) => sigTag(r.statut_signature) }, { l: 'Envoyé le', f: (r) => fr(r.date_envoi) }, { l: 'Signé le', f: (r) => fr(r.date_signature) }, { k: 're', l: 'RE' }, { k: 'rm', l: 'RM' }], a);
+  const hint = k ? `Filtre actif : ${LAB[k]}. Cliquer à nouveau sur l’indicateur pour le retirer.` : 'Cliquer sur un indicateur pour filtrer les listes.';
+  return truncNote(j) + sec('Fins de période d’essai', `Avenants signés ou publiés (les erreurs d’envoi ne comptent pas). Taux de FPE : même définition que /rh et /direction. ${hint}`) + grid([
+    kpi(dc(F), 'Nb FPE total', 'Contrats avec un avenant de fin de période d’essai signé ou publié (même règle que le badge FPE).', '', 'tous'),
     kpi(pct(dc(F), contrats), 'Taux de FPE', 'Contrats avec une FPE ÷ contrats du périmètre sur la période.'),
-    kpi(dc(F.filter((r) => r.initiateur === 'employeur')), 'Employeur', 'FPE à l’initiative de l’employeur.'), kpi(dc(F.filter((r) => r.initiateur === 'salarie')), 'Salarié', 'FPE à l’initiative du salarié.'),
-    kpi(st(F, 'signe'), 'Signées', '', 'ok'), kpi(st(F, 'publie'), 'En attente de signature', '', st(F, 'publie') ? 'wa' : ''),
-  ]) + sec('FPE par mission') + dim(F, (r) => r.mission, 'Mission') + sec('FPE par RE') + dim(F, (r) => r.re, 'Responsable d’équipe') + sec('FPE par RM') + dim(F, (r) => r.rm, 'Responsable de mission') + sec('Liste nominative des FPE') + liste(F)
-    + sec('Ruptures anticipées de CDD (hors FPE)') + grid([kpi(dc(R), 'Ruptures anticipées', 'Contrats concernés.'), kpi(pct(dc(R), contrats), 'Taux de rupture', 'Contrats rompus ÷ contrats du périmètre.'), kpi(st(R, 'signe'), 'Signées', '', 'ok'), kpi(st(R, 'publie'), 'En attente de signature', '', st(R, 'publie') ? 'wa' : '')])
-    + sec('Ruptures par mission') + dim(R, (r) => r.mission, 'Mission') + sec('Ruptures par mois') + dim(R, (r) => d10(r.date_envoi).slice(0, 7), 'Mois') + sec('Liste nominative des ruptures') + liste(R)
+    kpi(dc(F.filter(PF.employeur)), 'Employeur', 'FPE à l’initiative de l’employeur.', '', 'employeur'), kpi(dc(F.filter(PF.salarie)), 'Salarié', 'FPE à l’initiative du salarié.', '', 'salarie'),
+    kpi(st(F, 'signe'), 'Signées', '', 'ok', 'signe'), kpi(st(F, 'publie'), 'En attente de signature', '', st(F, 'publie') ? 'wa' : '', 'publie'),
+  ]) + sec('FPE par mission') + dim(Ff, (r) => r.mission, 'Mission') + sec('FPE par RE') + dim(Ff, (r) => r.re, 'Responsable d’équipe') + sec('FPE par RM') + dim(Ff, (r) => r.rm, 'Responsable de mission') + sec('Liste nominative des FPE') + liste(Ff)
+    + sec('Ruptures anticipées de CDD (hors FPE)') + grid([kpi(dc(R), 'Ruptures anticipées', 'Contrats concernés.', '', 'r_tous'), kpi(pct(dc(R), contrats), 'Taux de rupture', 'Contrats rompus ÷ contrats du périmètre.'), kpi(st(R, 'signe'), 'Signées', '', 'ok', 'r_signe'), kpi(st(R, 'publie'), 'En attente de signature', '', st(R, 'publie') ? 'wa' : '', 'r_publie')])
+    + sec('Ruptures par mission') + dim(Rf, (r) => r.mission, 'Mission') + sec('Ruptures par mois') + dim(Rf, (r) => d10(r.date_envoi).slice(0, 7), 'Mois') + sec('Liste nominative des ruptures') + liste(Rf)
     + note('Le RE et le RM affichés sont ceux de la mission aujourd’hui, pas ceux du début de mission. Le motif de rupture n’est pas enregistré dans l’application : il ne peut pas encore être affiché.', true);
 }
 
 // ---------- Acomptes et saisies ----------
 function rAcomptes(j) {
-  const L = j.data.liste, A = L.filter((r) => r.type === 'acompte'), S = L.filter((r) => r.type !== 'acompte');
+  const L = j.data.liste, A = L.filter((r) => r.type === 'acompte'), S = L.filter((r) => r.type !== 'acompte'), k = cf();
   const tot = (a) => a.reduce((x, r) => x + Number(r.montant || 0), 0);
   const eur = (n) => Math.round(n).toLocaleString('fr-FR') + ' €';
   const dim = (a) => table([{ k: 'm', l: 'Mission' }, { k: 'n', l: 'Nombre', n: 1 }, { k: 't', l: 'Montant', n: 1 }], [...group(a, (r) => r.mission || (r.contrat_id ? 'CDI (sans mission)' : 'Aucun contrat en cours'))].map(([m, rs]) => ({ m, n: rs.length, t: eur(tot(rs)) })).sort((p, q) => q.n - p.n));
   const sansContrat = cnt(L, (r) => !r.contrat_id);
-  return truncNote(j) + sec('Indicateurs globaux') + grid([kpi(A.length, 'Acomptes', `Montant : ${eur(tot(A))}`), kpi(S.length, 'Saisies sur salaire', `Montant : ${eur(tot(S))}`), kpi(sansContrat, 'Sans contrat en cours', 'Aucun contrat actif à la date de création.', sansContrat ? 'ko' : '')])
+  const P = { tous: () => true, acompte: (r) => r.type === 'acompte', saisie: (r) => r.type !== 'acompte', sans_contrat: (r) => !r.contrat_id };
+  const LAB = { tous: 'Tous les éléments', acompte: 'Acomptes', saisie: 'Saisies sur salaire', sans_contrat: 'Sans contrat en cours' };
+  const rows = P[k] ? L.filter(P[k]) : L;
+  return truncNote(j) + sec('Indicateurs globaux', 'Cliquer sur un indicateur pour filtrer le détail.') + grid([kpi(A.length, 'Acomptes', `Montant : ${eur(tot(A))}`, '', 'acompte'), kpi(S.length, 'Saisies sur salaire', `Montant : ${eur(tot(S))}`, '', 'saisie'), kpi(sansContrat, 'Sans contrat en cours', 'Aucun contrat actif à la date de création.', sansContrat ? 'ko' : '', 'sans_contrat')])
     + sec('Acomptes par mission') + dim(A) + sec('Saisies par mission') + dim(S)
-    + sec('Détail') + table([{ l: 'Salarié', f: people }, { k: 'type', l: 'Type' }, { k: 'montant', l: 'Montant', n: 1 }, { l: 'Créé le', f: (r) => fr(r.date_creation) }, { l: 'Date d’effet', f: (r) => fr(r.date_effective) }, { l: 'Mission', f: (r) => esc(r.mission || '—') }], L)
+    + sec(k ? `Détail filtré : ${LAB[k]}` : 'Détail', k ? 'Cliquer à nouveau sur l’indicateur pour retirer le filtre.' : '') + table([{ l: 'Salarié', f: people }, { k: 'type', l: 'Type' }, { k: 'montant', l: 'Montant', n: 1 }, { l: 'Créé le', f: (r) => fr(r.date_creation) }, { l: 'Date d’effet', f: (r) => fr(r.date_effective) }, { l: 'Mission', f: (r) => esc(r.mission || '—') }], rows)
     + note('Acomptes et saisies sont le même objet (« élément de paie »), de type acompte ou saisie. Chacun est rattaché à la mission du contrat en cours à sa <b>date de création</b> (et non à sa date d’effet). Les avances de mission ne sont pas suivies : l’application ne les enregistre pas.');
 }
 
 // ---------- Titres-restaurant ----------
 function rTitres(j) {
-  const P = j.data.par_mission, E = j.data.ecarts;
-  const s = (k) => sum(P, k);
+  const P = j.data.par_mission, E = j.data.ecarts, k = cf();
+  const s = (key) => sum(P, key);
   const lib = { non_attribue: tag('Droit sans titre attribué', 'ko'), attribue_sans_droit: tag('Titre sans droit calculé', 'wa'), modifie_apres: tag('Attribué puis horaires modifiés', 'wa') };
-  return truncNote(j) + sec('Indicateurs globaux') + grid([kpi(s('droits'), 'Droits calculés', 'Journées complètes (matin + après-midi) sans absence.'), kpi(s('attribues'), 'Titres attribués', ''), kpi(s('non_attribues'), 'Droits non attribués', '', s('non_attribues') ? 'ko' : ''), kpi(s('attribues_sans_droit'), 'Attribués sans droit', '', s('attribues_sans_droit') ? 'wa' : ''), kpi(s('modifies_apres'), 'Modifiés après attribution', 'Horaires modifiés après l’attribution du titre.', s('modifies_apres') ? 'wa' : '')])
+  const rows = lib[k] ? E.filter((r) => r.ecart === k) : E;
+  return truncNote(j) + sec('Indicateurs globaux', 'Cliquer sur un écart pour filtrer la liste.') + grid([kpi(s('droits'), 'Droits calculés', 'Journées complètes (matin + après-midi) sans absence.'), kpi(s('attribues'), 'Titres attribués', ''), kpi(s('non_attribues'), 'Droits non attribués', '', s('non_attribues') ? 'ko' : '', 'non_attribue'), kpi(s('attribues_sans_droit'), 'Attribués sans droit', '', s('attribues_sans_droit') ? 'wa' : '', 'attribue_sans_droit'), kpi(s('modifies_apres'), 'Modifiés après attribution', 'Horaires modifiés après l’attribution du titre.', s('modifies_apres') ? 'wa' : '', 'modifie_apres')])
     + sec('Par mission') + table([{ k: 'mission', l: 'Mission' }, { k: 'droits', l: 'Droits', n: 1 }, { k: 'attribues', l: 'Attribués', n: 1 }, { k: 'non_attribues', l: 'Non attribués', n: 1 }, { k: 'attribues_sans_droit', l: 'Sans droit', n: 1 }, { k: 'modifies_apres', l: 'Modifiés après', n: 1 }], P)
-    + sec('Écarts à contrôler') + table([{ l: 'Date', f: (r) => fr(r.date) }, { l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Écart', f: (r) => lib[r.ecart] }, { l: 'Matin', f: (r) => esc([r.m1, r.m2].filter(Boolean).join(' – ') || '—') }, { l: 'Après-midi', f: (r) => esc([r.a1, r.a2].filter(Boolean).join(' – ') || '—') }], E)
+    + sec(lib[k] ? 'Écarts filtrés' : 'Écarts à contrôler', lib[k] ? 'Cliquer à nouveau sur l’indicateur pour retirer le filtre.' : '') + table([{ l: 'Date', f: (r) => fr(r.date) }, { l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Écart', f: (r) => lib[r.ecart] }, { l: 'Matin', f: (r) => esc([r.m1, r.m2].filter(Boolean).join(' – ') || '—') }, { l: 'Après-midi', f: (r) => esc([r.a1, r.a2].filter(Boolean).join(' – ') || '—') }], rows)
     + note('Règle de calcul provisoire à valider par le service RH : un droit = une journée avec horaires rémunérés le matin ET l’après-midi, sans absence. Le rapprochement avec Swile reste manuel.', true);
 }
 
 // ---------- Visites médicales ----------
 function rVisites(j) {
-  const L = j.data.liste.map((r) => ({ ...r, mo: Array.isArray(r.motifs) ? r.motifs : [] }));
-  const sans = L.filter((r) => !r.derniere_vm);
-  return sec('Indicateurs globaux') + grid([kpi(L.length, 'Salariés concernés', '2e mission ou plus, travailleur handicapé ou responsable d’équipe.'), kpi(sans.length, 'Sans visite enregistrée', 'Aucune attestation de visite médicale dans le dossier.', sans.length ? 'ko' : ''), kpi(L.length - sans.length, 'Visite enregistrée', '', 'ok')])
-    + sec('Salariés à vérifier') + table([{ l: 'Salarié', f: people }, { l: 'Grade', f: (r) => esc(grade(r.statut)) }, { k: 'mission', l: 'Mission en cours' }, { k: 'nb_missions', l: 'Missions', n: 1 }, { l: 'Motif', f: (r) => r.mo.map((m) => tag(m, '')).join('') }, { l: 'Dernière visite', f: (r) => r.derniere_vm ? fr(r.derniere_vm) : tag('Aucune', 'ko') }], [...sans, ...L.filter((r) => r.derniere_vm)])
+  const L = j.data.liste.map((r) => ({ ...r, mo: Array.isArray(r.motifs) ? r.motifs : [] })), k = cf();
+  const sans = L.filter((r) => !r.derniere_vm), avec = L.filter((r) => r.derniere_vm);
+  const rows = k === 'sans' ? sans : k === 'avec' ? avec : [...sans, ...avec];
+  return sec('Indicateurs globaux', 'Cliquer sur un indicateur pour filtrer la liste.') + grid([kpi(L.length, 'Salariés concernés', '2e mission ou plus, travailleur handicapé ou responsable d’équipe.', '', 'tous'), kpi(sans.length, 'Sans visite enregistrée', 'Aucune attestation de visite médicale dans le dossier.', sans.length ? 'ko' : '', 'sans'), kpi(avec.length, 'Visite enregistrée', '', 'ok', 'avec')])
+    + sec('Salariés à vérifier') + table([{ l: 'Salarié', f: people }, { l: 'Grade', f: (r) => esc(grade(r.statut)) }, { k: 'mission', l: 'Mission en cours' }, { k: 'nb_missions', l: 'Missions', n: 1 }, { l: 'Motif', f: (r) => r.mo.map((m) => tag(m, '')).join('') }, { l: 'Dernière visite', f: (r) => r.derniere_vm ? fr(r.derniere_vm) : tag('Aucune', 'ko') }], rows)
     + note('Liste d’aide au contrôle : aucune action n’est possible depuis cette page (contrôle manuel par les RH).');
 }
 

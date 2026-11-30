@@ -161,11 +161,11 @@
   "tt": "Nb de missions"
  },
  "Villes de mission": {
-  "f": "Villes principales des missions du salarié (contrats ou journées), dédoublonnées sans tenir compte de la casse",
-  "e": "« Nantes » et « NANTES » → affiché une seule fois : Nantes.",
-  "v": "missions.ville_principale ; code_mission (3 dernières lettres) ",
+  "f": "3 dernières lettres du code mission (SP / HYB ignorés) → nom de ville du référentiel ; codes inconnus écartés ; une ville par nom",
+  "e": "Missions 26FPL14NAN et 26AIF08TLS → « NANTES, TOULOUSE ». Une mission « 26LPOI05 » (code « I05 ») est écartée.",
+  "v": "missions.code_mission ; référentiel VILLES (sql-anne.js)",
   "fmt": "Texte",
-  "tt": "—"
+  "tt": ""
  },
  "Tranche d'âge": {
   "f": "18-20 : 18 ≤ âge < 21 · 21-25 : 21 ≤ âge < 26 · 26-35 : 26 ≤ âge < 36 · 36-50 : 36 ≤ âge < 51 · 51+ : âge ≥ 51 · Autre : âge inconnu ou < 18",
@@ -382,6 +382,69 @@
   "e": "Un salarié avec deux contrats en cours compte 1 salarié et 2 contrats.",
   "v": "contrats (date_debut, date_fin, statut, nature_contrat)",
   "fmt": "Entier",
+  "tt": ""
+ },
+ "Liste - Contrats": {
+  "f": "liste = contrats de la période, filtrés par statut de signature (oneflow_status)",
+  "e": "Clic sur « Signés » : seuls les contrats signés sont listés.",
+  "v": "contrats.oneflow_status, date_debut ; missions.date_debut",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Avenants": {
+  "f": "liste = avenants créés sur la période, filtrés par statut de signature",
+  "e": "Clic sur « Non envoyés » : avenants sans statut de signature.",
+  "v": "avenants.oneflow_status, created_at",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - CDI terrain": {
+  "f": "liste = CDI en cours à la date de référence ; alerte si taux d'absence > seuil",
+  "e": "Seuil à 10 % : un CDI à 12 % est en alerte.",
+  "v": "contrats.nature_contrat = 'cdi' ; lots ; types_absences.code",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Dossiers salariés": {
+  "f": "liste = salariés en contrat ; incomplet si ≥ 1 élément manquant",
+  "e": "Un salarié sans RIB : dossier incomplet, élément manquant « RIB ».",
+  "v": "utilisateur_informations_personnelles, utilisateur_informations_bancaires, salarie_documents",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Journées et absences": {
+  "f": "liste = lots de la période ; présent : heures rémunérées > 0 ; absent : = 0 ; à qualifier : < 7 h et sans code",
+  "e": "Journée à 0 h avec le code 100 : présente dans « Absent » et dans « Avec une absence saisie ».",
+  "v": "lots.nombre_horaires_remuneration, absence_id ; types_absences.code, libelle",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - FPE et ruptures": {
+  "f": "liste = avenants FPE (ou rupture) signés ou publiés, filtrés par initiative ou par statut",
+  "e": "Clic sur « Employeur » : seules les FPE à l'initiative de l'employeur.",
+  "v": "avenants.oneflow_status ; types_avenants.categorie, libelle",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Acomptes et saisies": {
+  "f": "liste = éléments de paie acompte / saisie_arret créés sur la période, filtrés par type ou absence de contrat",
+  "e": "Clic sur « Acomptes » : seuls les acomptes.",
+  "v": "elements_paie.element_paie_type, created_at ; contrats",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Titres-restaurant": {
+  "f": "liste = écarts droits / attributions, filtrés par type d'écart",
+  "e": "Clic sur « Droits non attribués » : journées complètes sans titre.",
+  "v": "lots.horaires_remuneration_* ; attributions_ticket_restaurant",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Visites médicales": {
+  "f": "liste = salariés concernés ; sans visite = aucune attestation dans le dossier",
+  "e": "Salarié à sa 3e mission sans attestation : « Sans visite enregistrée ».",
+  "v": "salarie_documents.document_type = 'Attestation Visite médicale' ; contrats ; utilisateur_situations",
+  "fmt": "Liste",
   "tt": ""
  }
 }
