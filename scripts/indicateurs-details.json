@@ -446,5 +446,40 @@
   "v": "salarie_documents.document_type = 'Attestation Visite médicale' ; contrats ; utilisateur_situations",
   "fmt": "Liste",
   "tt": ""
+ },
+ "Liste - Commande Swile": {
+  "f": "carte Metabase « Export Swile » (dashcard 355), filtres date, TR attribué, nom",
+  "e": "Filtre TR attribué = Oui : seuls les titres attribués.",
+  "v": "dashboard Metabase 39, onglet Commande Swile",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Check RH paie": {
+  "f": "carte Metabase « Suivi des reports » (dashcard 644), filtres date, code mission, client, nom",
+  "e": "Filtre code mission « 26FPL » : missions dont le code contient 26FPL.",
+  "v": "dashboard Metabase 39, onglet Check RH paie",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Expiration identité": {
+  "f": "carte Metabase « Doc d'identité en cours d'expiration » (dashcard 687) : mission planifiée dans les 50 jours et validité du document vide ou < 30 jours",
+  "e": "Un salarié dont la carte d'identité expire dans 20 jours et qui part en mission dans 10 jours est listé.",
+  "v": "dashboard Metabase 39, onglet Expiration identité",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Export de paie": {
+  "f": "cartes « Export Paie Production » (351) et « Export Paie 2 » (665), valeurs converties au format Silae (silae-format.js)",
+  "e": "Période « Mois dernier » : export de paie du mois précédent.",
+  "v": "dashboard Metabase 39, onglet Export de paie",
+  "fmt": "Liste",
+  "tt": ""
+ },
+ "Liste - Export DPAE": {
+  "f": "carte « Export DPAE » (dashcard 502), valeurs converties au format Silae",
+  "e": "Code mission 26FPL14NAN : DPAE de cette mission.",
+  "v": "dashboard Metabase 39, onglet Export DPAE",
+  "fmt": "Liste",
+  "tt": ""
  }
 }

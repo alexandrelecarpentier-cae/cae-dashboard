@@ -106,6 +106,18 @@
   .tag.ko{background:var(--red); border-color:var(--red); color:#fff;}
 
   #state{padding:60px 16px; text-align:center; color:var(--muted); font-size:14px;}
+  .btn{background:var(--red); color:#fff; border:1px solid var(--red); border-radius:var(--sharp); padding:0 14px; height:34px;
+    font-size:12px; font-weight:700; cursor:pointer; text-transform:uppercase; letter-spacing:.03em; flex:0 0 auto;}
+  .btn:disabled{opacity:.45; cursor:default;}
+  .table-head{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:6px 0 8px;}
+  .table-head .ttl{font-size:13px; font-weight:800; text-transform:uppercase; letter-spacing:.02em;}
+  .table-head .cnt{font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11.5px; color:var(--muted);}
+  .table-head .spacer{flex:1 1 auto;}
+  .table-head input.control{width:200px;}
+  .pn-scroll{max-height:68vh; overflow:auto; border:1px solid var(--line);}
+  .pn-scroll table{width:max-content; min-width:100%;}
+  .limit-note{font-size:11px; color:var(--muted); margin:6px 2px 0;}
+  .block{margin-bottom:26px;}
   .hidden{display:none;}
   .empty{padding:18px 16px; text-align:center; color:var(--muted); font-size:13px;}
 </style>
@@ -223,14 +235,227 @@ async function api(section) {
 }
 const truncNote = (j) => (j.truncated && j.truncated.length ? note('Affichage limité à 2 000 lignes : affinez la période ou la mission pour tout voir.', true) : '');
 
+// ---------- Tableaux du dashboard RH Metabase (id 39) : mêmes données, filtres et exports que /rh-suivi et /rh-export ----------
+// Les données viennent des mêmes routes (/api/rh-suivi et /api/rh-export) : colonnes et valeurs identiques aux cartes du dashboard
+// (les valeurs de /rh-export sont au format Silae).
+const DATE_PRESETS = [['thismonth', 'Ce mois'], ['lastmonth', 'Mois dernier'], ['past7days', '7 derniers jours'], ['past30days', '30 derniers jours'], ['thisyear', 'Cette année'], ['', 'Toute la période']];
+const MAX_ROWS = 500;
+const FILTRES_NOMS = { date: 'date', code: 'code mission', nom: 'salarié', client: 'client', tr: 'TR' };
+const PANELS = {}; const OPT = {}; let PN = 0;
+const cLabel = (col) => {
+  if (/^Combiné .*Prenom.*Nom/.test(col)) return 'Salarié';
+  const i = col.lastIndexOf('→ '); if (i !== -1) col = col.slice(i + 2);
+  return col.replace(/: (Jour|Mois|Minute)$/, '').replace(/_/g, ' ');
+};
+const cFmt = (v) => {
+  if (v == null || v === '') return '';
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return v.slice(0, 10);
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
+  return String(v);
+};
+const csvCell = (v) => { if (v == null) return ''; const s = String(v); return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+function saveBlob(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+  function crc32(buf){
+    var t = crc32.t, c, i, k;
+    if (!t) { t = crc32.t = []; for (i = 0; i < 256; i++) { c = i; for (k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[i] = c >>> 0; } }
+    c = 0xFFFFFFFF;
+    for (i = 0; i < buf.length; i++) c = t[(c ^ buf[i]) & 255] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function zipStore(files){
+    var enc = new TextEncoder(), chunks = [], central = [], offset = 0;
+    files.forEach(function(f){
+      var name = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data), size = data.length;
+      var lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+      lh.setUint16(12, 0x21, true); lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+      lh.setUint16(26, name.length, true);
+      chunks.push(new Uint8Array(lh.buffer), name, data);
+      var ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+      ch.setUint16(14, 0x21, true); ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true);
+      ch.setUint16(28, name.length, true); ch.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch.buffer), name);
+      offset += 30 + name.length + size;
+    });
+    var cdSize = 0; central.forEach(function(c){ cdSize += c.length; });
+    var end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+    return new Blob(chunks.concat(central, [new Uint8Array(end.buffer)]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  function xmlEsc(s){
+    return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function colName(i){
+    var s = ''; i++;
+    while (i > 0) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); }
+    return s;
+  }
+  function sheetXml(cols, rows){
+    var x = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>';
+    function cell(ref, v){
+      if (v == null || v === '') return '';
+      if (typeof v === 'number' && isFinite(v)) return '<c r="' + ref + '"><v>' + v + '</v></c>';
+      return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + xmlEsc(v) + '</t></is></c>';
+    }
+    if (cols.length) {
+      x += '<row r="1">' + cols.map(function(c, j){ return cell(colName(j) + '1', c); }).join('') + '</row>';
+      rows.forEach(function(r, i){
+        x += '<row r="' + (i + 2) + '">' + cols.map(function(c, j){ return cell(colName(j) + (i + 2), r[c]); }).join('') + '</row>';
+      });
+    }
+    return x + '</sheetData></worksheet>';
+  }
+  function buildXlsx(sheets){
+    var NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    var names = [], used = {};
+    sheets.forEach(function(s, i){
+      var n = s.name.replace(/[\[\]:*?\/\\]/g, ' ').trim().slice(0, 31) || ('Feuille ' + (i + 1));
+      while (used[n.toLowerCase()]) n = n.slice(0, 28) + ' ' + (i + 1);
+      used[n.toLowerCase()] = 1; names.push(n);
+    });
+    var files = [
+      { name: '[Content_Types].xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        + sheets.map(function(s, i){ return '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join('') + '</Types>' },
+      { name: '_rels/.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + NS + '/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+      { name: 'xl/workbook.xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="' + NS + '"><sheets>'
+        + names.map(function(n, i){ return '<sheet name="' + xmlEsc(n) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>'; }).join('') + '</sheets></workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + sheets.map(function(s, i){ return '<Relationship Id="rId' + (i + 1) + '" Type="' + NS + '/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join('') + '</Relationships>' }
+    ];
+    sheets.forEach(function(s, i){ files.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', text: sheetXml(s.cols, s.rows) }); });
+    return zipStore(files);
+  }
+
+
+// cfg : { name, api, tab, filters:[...], csvDates }
+function mountPanel(box, cfg) {
+  const P = PANELS[cfg.name] || (PANELS[cfg.name] = { f: { date: 'thismonth', dateFrom: '', dateTo: '', code: '', nom: '', client: '', tr: '' }, data: null, seq: 0, search: {} });
+  const id = 'pn' + (++PN);
+  box.innerHTML = `<div class="filter-row" style="margin-bottom:10px;" data-r="f"></div><div data-r="b"></div><datalist id="${id}nl"></datalist>`;
+  const R = (k) => box.querySelector(`[data-r="${k}"]`), Q = (s) => box.querySelector(s);
+  const fld = (label, inner, w) => `<div class="filter-field" style="width:${w || 170}px;"><div class="filter-label">${label}</div>${inner}</div>`;
+  function fillSelect(param, sel) {
+    const paint = (vals) => { sel.innerHTML = '<option value="">Tous</option>' + vals.map((v) => `<option value="${esc(v)}" ${P.f[param] === v ? 'selected' : ''}>${esc(v)}</option>`).join(''); };
+    if (OPT[param]) return paint(OPT[param]);
+    fetch('/api/rh-values?param=' + param).then((r) => r.json()).then((j) => { OPT[param] = j.values || []; paint(OPT[param]); }).catch(() => {});
+  }
+  function filters() {
+    const f = cfg.filters; let h = '';
+    if (f.includes('date')) {
+      h += fld('Période', `<select class="control" data-k="date">${DATE_PRESETS.map((p) => `<option value="${p[0]}" ${P.f.date === p[0] && !P.f.dateFrom ? 'selected' : ''}>${p[1]}</option>`).join('')}<option value="custom" ${P.f.dateFrom ? 'selected' : ''}>Dates précises…</option></select>`, 170)
+        + fld('Du', `<input class="control" type="date" data-k="from" value="${esc(P.f.dateFrom)}">`, 140) + fld('Au', `<input class="control" type="date" data-k="to" value="${esc(P.f.dateTo)}">`, 140);
+    }
+    if (f.includes('code')) h += fld('Code mission', `<input class="control" type="text" data-k="code" placeholder="Toutes" autocomplete="off" value="${esc(P.f.code)}">`, 150);
+    if (f.includes('nom')) h += fld('Nom du salarié', `<input class="control" type="text" data-k="nom" list="${id}nl" placeholder="Tous" autocomplete="off" value="${esc(P.f.nom)}">`, 200);
+    if (f.includes('client')) h += fld('Client', '<select class="control" data-k="client"><option value="">Tous</option></select>', 200);
+    if (f.includes('tr')) h += fld('TR attribué', '<select class="control" data-k="tr"><option value="">Tous</option></select>', 130);
+    if (f.length) h += '<button class="btn" data-r="apply" type="button">Appliquer</button><button class="btn-reset" data-r="reset" type="button">Réinitialiser</button>';
+    R('f').innerHTML = h; R('f').style.display = f.length ? '' : 'none';
+    if (!f.length) return;
+    const d = Q('[data-k="date"]');
+    if (d) { d.onchange = () => { if (d.value !== 'custom') { Q('[data-k="from"]').value = ''; Q('[data-k="to"]').value = ''; } }; ['from', 'to'].forEach((k) => { Q(`[data-k="${k}"]`).onchange = () => { d.value = 'custom'; }; }); }
+    ['code', 'nom'].forEach((k) => { const el = Q(`[data-k="${k}"]`); if (el) el.onkeydown = (e) => { if (e.key === 'Enter') apply(); }; });
+    const nom = Q('[data-k="nom"]'); let timer;
+    if (nom) nom.oninput = () => { const q = nom.value.trim(); clearTimeout(timer); if (q.length < 2) return; timer = setTimeout(() => { fetch('/api/rh-values?param=nom&q=' + encodeURIComponent(q)).then((r) => r.json()).then((j) => { Q('datalist').innerHTML = (j.values || []).map((v) => `<option value="${esc(v)}">`).join(''); }).catch(() => {}); }, 250); };
+    if (Q('[data-k="client"]')) fillSelect('client', Q('[data-k="client"]'));
+    if (Q('[data-k="tr"]')) fillSelect('tr', Q('[data-k="tr"]'));
+    Q('[data-r="apply"]').onclick = apply;
+    Q('[data-r="reset"]').onclick = () => { P.f = { date: 'thismonth', dateFrom: '', dateTo: '', code: '', nom: '', client: '', tr: '' }; filters(); load(); };
+  }
+  function read() {
+    const g = (k) => { const el = Q(`[data-k="${k}"]`); return el ? el.value : null; };
+    if (g('date') !== null) { const sel = g('date'), from = g('from'), to = g('to'); if (sel === 'custom' || from || to) { P.f.dateFrom = from; P.f.dateTo = to; P.f.date = 'custom'; } else { P.f.date = sel; P.f.dateFrom = ''; P.f.dateTo = ''; } }
+    ['code', 'nom'].forEach((k) => { if (g(k) !== null) P.f[k] = g(k).trim(); });
+    ['client', 'tr'].forEach((k) => { if (g(k) !== null) P.f[k] = g(k); });
+  }
+  const apply = () => { read(); load(); };
+  function qs() {
+    const f = P.f, q = ['tab=' + encodeURIComponent(cfg.tab)];
+    if (cfg.filters.includes('date')) {
+      if (f.date === 'custom') { if (f.dateFrom && f.dateTo) q.push(`date=${f.dateFrom}~${f.dateTo}`); else if (f.dateFrom) q.push(`date=${f.dateFrom}~${f.dateFrom}`); else if (f.dateTo) q.push(`date=${f.dateTo}~${f.dateTo}`); }
+      else if (f.date) q.push('date=' + encodeURIComponent(f.date));
+    }
+    ['code', 'nom', 'client', 'tr'].forEach((k) => { if (cfg.filters.includes(k) && f[k]) q.push(k + '=' + encodeURIComponent(f[k])); });
+    return q.join('&');
+  }
+  function load() {
+    const seq = ++P.seq; R('b').innerHTML = '<div class="empty">Chargement des données depuis Metabase…</div>';
+    fetch(cfg.api + '?' + qs()).then((r) => r.json().then((j) => { if (!r.ok) throw new Error(j.message || j.error || 'HTTP ' + r.status); return j; })).then((data) => {
+      if (seq !== P.seq) return; P.data = data; P.search = {};
+      $('syncTime').textContent = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); $('liveDiamond').classList.remove('off');
+      render();
+    }).catch((e) => { if (seq !== P.seq) return; R('b').innerHTML = `<div class="note wa">Erreur : ${esc(e.message)}</div>`; });
+  }
+  const rowsOf = (i) => { const q = (P.search[i] || '').toLowerCase(), rows = P.data.tables[i].rows; return q ? rows.filter((r) => Object.keys(r).some((k) => cFmt(r[k]).toLowerCase().includes(q))) : rows; };
+  function paint(i) {
+    const t = P.data.tables[i], rows = rowsOf(i), q = P.search[i] || '';
+    Q(`[data-c="${i}"]`).textContent = (q ? rows.length + ' / ' : '') + t.rows.length + ' ligne' + (t.rows.length > 1 ? 's' : '');
+    const body = Q(`[data-t="${i}"]`), lim = Q(`[data-l="${i}"]`);
+    if (!t.rows.length) { body.innerHTML = '<div class="empty">Aucun résultat pour ces filtres.</div>'; lim.textContent = ''; return; }
+    if (!rows.length) { body.innerHTML = '<div class="empty">Aucune ligne ne correspond à la recherche.</div>'; lim.textContent = ''; return; }
+    const cols = Object.keys(t.rows[0]);
+    body.innerHTML = '<table><thead><tr>' + cols.map((c) => `<th title="${esc(c)}">${esc(cLabel(c))}</th>`).join('') + '</tr></thead><tbody>'
+      + rows.slice(0, MAX_ROWS).map((r) => '<tr>' + cols.map((c) => `<td${typeof r[c] === 'number' ? ' class="num"' : ''}>${esc(cFmt(r[c]))}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+    lim.textContent = rows.length > MAX_ROWS ? `Affichage limité aux ${MAX_ROWS} premières lignes — l’export contient les ${rows.length} lignes.` : '';
+  }
+  function csv(i) {
+    const t = P.data.tables[i]; if (!t.rows.length) return;
+    const rows = rowsOf(i), cols = Object.keys(t.rows[0]);
+    const val = (v) => (cfg.csvDates && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? v.slice(0, 10) : v);
+    const lines = [cols.map(csvCell).join(';')].concat(rows.map((r) => cols.map((c) => csvCell(val(r[c]))).join(';')));
+    saveBlob(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), slug(t.title) + '-' + new Date().toISOString().slice(0, 10) + '.csv');
+  }
+  function xlsx() {
+    const sheets = P.data.tables.map((t, i) => ({ name: t.title, cols: t.rows.length ? Object.keys(t.rows[0]) : [], rows: rowsOf(i) }));
+    saveBlob(buildXlsx(sheets), slug(P.data.tables[0].title) + '-' + new Date().toISOString().slice(0, 10) + '.xlsx');
+  }
+  function render() {
+    const d = P.data; let h = '';
+    if (d.note) h += `<div class="section-sub" style="margin-top:6px;">${esc(d.note)}</div>`;
+    d.tables.forEach((t, i) => {
+      const multi = d.tables.length > 1 && i === 0;
+      h += `<div class="block"><div class="table-head"><span class="ttl">${esc(t.title)}</span>`
+        + (t.applied && t.applied.length ? `<span class="cnt" style="opacity:.7">filtres : ${esc(t.applied.map((k) => FILTRES_NOMS[k] || k).join(', '))}</span>` : '')
+        + `<span class="cnt" data-c="${i}"></span><span class="spacer"></span><input class="control" type="search" placeholder="Rechercher dans le tableau" data-s="${i}">`
+        + (multi ? `<button class="btn" type="button" data-x="1" ${d.tables.some((x) => x.rows.length) ? '' : 'disabled'}>Export Excel (${d.tables.length} onglets)</button>` : `<button class="btn" type="button" data-e="${i}" ${t.rows.length ? '' : 'disabled'}>Export CSV</button>`)
+        + `</div><div class="pn-scroll" data-t="${i}"></div><div class="limit-note" data-l="${i}"></div></div>`;
+    });
+    R('b').innerHTML = h;
+    d.tables.forEach((t, i) => paint(i));
+    box.querySelectorAll('[data-s]').forEach((el) => { el.value = P.search[el.dataset.s] || ''; el.oninput = () => { P.search[el.dataset.s] = el.value; paint(+el.dataset.s); }; });
+    box.querySelectorAll('[data-e]').forEach((b) => { b.onclick = () => csv(+b.dataset.e); });
+    box.querySelectorAll('[data-x]').forEach((b) => { b.onclick = xlsx; });
+  }
+  filters();
+  if (P.data) render(); else load();
+}
+
 // ---------- Onglets ----------
 const TABS = [
   ['effectifs', 'Effectifs', rEffectifs], ['contrats', 'Contrats', rContrats], ['avenants', 'Avenants', rAvenants],
   ['cdi', 'CDI terrain', rCdi], ['dossiers', 'Dossiers salariés', rDossiers], ['absences', 'Absences', rAbsences],
   ['fpe', 'FPE & ruptures', rFpe], ['acomptes', 'Acomptes & saisies', rAcomptes], ['titres', 'Titres-restaurant', rTitres], ['visites', 'Visites médicales', rVisites],
+  ['check', 'Check RH paie', rCard, { name: 'check', api: '/api/rh-suivi', tab: 'check', filters: ['date', 'code', 'client', 'nom'], csvDates: true }],
+  ['identite', 'Expiration identité', rCard, { name: 'identite', api: '/api/rh-suivi', tab: 'identite', filters: [], csvDates: true }],
+  ['paie', 'Export de paie', rCard, { name: 'paie', api: '/api/rh-export', tab: 'paie', filters: ['date', 'code', 'nom', 'client'] }],
+  ['dpae', 'Export DPAE', rCard, { name: 'dpae', api: '/api/rh-export', tab: 'dpae', filters: ['date', 'code'] }],
 ];
+const SWILE = { name: 'swile', api: '/api/rh-suivi', tab: 'swile', filters: ['date', 'tr', 'nom'], csvDates: true };
+function rCard() { return '<div id="cardBox"></div>'; }
+function afterRender() {
+  const t = TABS.find((x) => x[0] === cur);
+  if (t && t[3] && $('cardBox')) mountPanel($('cardBox'), t[3]);
+  if (cur === 'titres' && $('swileBox')) mountPanel($('swileBox'), SWILE);
+}
 let cur = 'effectifs'; const LAST = {};
-function draw() { const t = TABS.find((x) => x[0] === cur); if (LAST[cur]) $('view').innerHTML = t[2](LAST[cur]); }
+function draw() { const t = TABS.find((x) => x[0] === cur); if (LAST[cur]) { $('view').innerHTML = t[2](LAST[cur]); afterRender(); } }
 $('view').onclick = (e) => {
   const el = e.target.closest && e.target.closest('[data-flt]'); if (!el) return;
   let key = el.dataset.flt;
@@ -247,8 +472,9 @@ async function show() {
   $('view').classList.add('hidden'); $('state').classList.remove('hidden'); $('state').textContent = 'Chargement des données depuis Metabase…';
   const t = TABS.find((x) => x[0] === cur);
   try {
-    LAST[cur] = await api(cur);
+    LAST[cur] = t[3] ? {} : await api(cur);
     $('view').innerHTML = t[2](LAST[cur]);
+    afterRender();
     $('state').classList.add('hidden'); $('view').classList.remove('hidden');
     $('syncTime').textContent = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
     $('liveDiamond').classList.remove('off');
@@ -452,7 +678,8 @@ function rTitres(j) {
   return truncNote(j) + sec('Indicateurs globaux', 'Cliquer sur un écart pour filtrer la liste.') + grid([kpi(s('droits'), 'Droits calculés', 'Journées complètes (matin + après-midi) sans absence.'), kpi(s('attribues'), 'Titres attribués', ''), kpi(s('non_attribues'), 'Droits non attribués', '', s('non_attribues') ? 'ko' : '', 'non_attribue'), kpi(s('attribues_sans_droit'), 'Attribués sans droit', '', s('attribues_sans_droit') ? 'wa' : '', 'attribue_sans_droit'), kpi(s('modifies_apres'), 'Modifiés après attribution', 'Horaires modifiés après l’attribution du titre.', s('modifies_apres') ? 'wa' : '', 'modifie_apres')])
     + sec('Par mission') + table([{ k: 'mission', l: 'Mission' }, { k: 'droits', l: 'Droits', n: 1 }, { k: 'attribues', l: 'Attribués', n: 1 }, { k: 'non_attribues', l: 'Non attribués', n: 1 }, { k: 'attribues_sans_droit', l: 'Sans droit', n: 1 }, { k: 'modifies_apres', l: 'Modifiés après', n: 1 }], P)
     + sec(lib[k] ? 'Écarts filtrés' : 'Écarts à contrôler', lib[k] ? 'Cliquer à nouveau sur l’indicateur pour retirer le filtre.' : '') + table([{ l: 'Date', f: (r) => fr(r.date) }, { l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Écart', f: (r) => lib[r.ecart] }, { l: 'Matin', f: (r) => esc([r.m1, r.m2].filter(Boolean).join(' – ') || '—') }, { l: 'Après-midi', f: (r) => esc([r.a1, r.a2].filter(Boolean).join(' – ') || '—') }], rows)
-    + note('Règle de calcul provisoire à valider par le service RH : un droit = une journée avec horaires rémunérés le matin ET l’après-midi, sans absence. Le rapprochement avec Swile reste manuel.', true);
+    + note('Règle de calcul provisoire à valider par le service RH : un droit = une journée avec horaires rémunérés le matin ET l’après-midi, sans absence. Le rapprochement avec Swile reste manuel.', true)
+    + sec('Commande Swile', 'Tableau « Commande Swile » du dashboard RH Metabase (comme /rh-suivi), avec ses propres filtres et son export CSV.') + '<div id="swileBox"></div>';
 }
 
 // ---------- Visites médicales ----------
