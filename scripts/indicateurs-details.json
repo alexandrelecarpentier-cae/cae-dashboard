@@ -420,7 +420,7 @@
   "tt": ""
  },
  "Liste - FPE et ruptures": {
-  "f": "liste = avenants FPE (ou rupture) signés ou publiés, filtrés par initiative ou par statut",
+  "f": "liste = avenants FPE et rupture, tous statuts, filtrés par initiative ou par statut",
   "e": "Clic sur « Employeur » : seules les FPE à l'initiative de l'employeur.",
   "v": "avenants.oneflow_status ; types_avenants.categorie, libelle",
   "fmt": "Liste",
@@ -480,6 +480,13 @@
   "e": "Code mission 26FPL14NAN : DPAE de cette mission.",
   "v": "dashboard Metabase 39, onglet Export DPAE",
   "fmt": "Liste",
+  "tt": ""
+ },
+ "Nb ruptures total": {
+  "f": "contrats avec ≥ 1 avenant de rupture (FPE ou rupture CDD), tous statuts ÷ contrats × 100 pour le taux",
+  "e": "15 contrats sur la mission, 3 avec un avenant de rupture (1 FPE + 2 ruptures) → 3 contrats, 20,0 %.",
+  "v": "avenants.contrat_id ; types_avenants.categorie IN ('fin_period_essai','rupture') ; aucun filtre sur oneflow_status",
+  "fmt": "Nombre ; taux en pourcentage, 1 décimale",
   "tt": ""
  }
 }

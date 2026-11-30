@@ -27,13 +27,21 @@ function ctx(p = {}) {
   // m = filtres sur la mission (alias m), c = filtres sur le contrat (alias c).
   // Exclusions du projet : clients de test / démo et missions de mobilisation (cf. excluded-clients.js).
   const f = { m: ` ${excludeClientsClause('m')}`, c: '' };
+  const villeOk = p.ville && /^[\p{L} '’-]{2,40}$/u.test(p.ville);
+  const clientOk = p.client && /^[^\u0000-\u001f]{1,80}$/.test(p.client);
   if (p.mission) f.m += ` and m.code_mission = ${lit(p.mission)}`;
-  if (p.ville && /^[\p{L} '’-]{2,40}$/u.test(p.ville)) f.m += ` and ${VILLE_NOM} = ${lit(p.ville.toUpperCase())}`;
-  // f.mo : comme f.m, mais garde les contrats sans mission (CDI terrain) tant qu'on ne filtre pas sur une mission ou une ville
-  f.mo = (p.mission || (p.ville && /^[\p{L} '’-]{2,40}$/u.test(p.ville))) ? f.m : ` and (m.id is null or (true ${f.m}))`;
+  if (villeOk) f.m += ` and ${VILLE_NOM} = ${lit(p.ville.toUpperCase())}`;
+  if (clientOk) f.m += ` and m.client_id in (select cl.id from clients cl where cl.nom = ${lit(p.client)})`;
+  // f.mo : comme f.m, mais garde les contrats sans mission (CDI terrain) tant qu'on ne filtre pas sur une mission, une ville ou un client
+  f.mo = (p.mission || villeOk || clientOk) ? f.m : ` and (m.id is null or (true ${f.m}))`;
   const st = String(p.statut || '').split(',').filter((s) => STATUTS.includes(s));
   if (st.length) f.c += ` and c.statut in (${st.map(lit).join(',')})`;
   if (p.nature === 'cdi' || p.nature === 'cdd') f.c += ` and c.nature_contrat = ${lit(p.nature)}`;
+  // filtre salarié : recherche sur « prénom nom » ou « nom prénom » (saisie libre, caractères spéciaux retirés)
+  const qn = String(p.nom || '').trim().slice(0, 60).replace(/[\u0000-\u001f%_\\]/g, '').replace(/'/g, "''").toLowerCase();
+  f.u = (col) => (qn ? ` and ${col} in (select ipn.utilisateur_id from utilisateur_informations_personnelles ipn where lower(coalesce(ipn.prenom,'') || ' ' || coalesce(ipn.nom,'')) like '%${qn}%' or lower(coalesce(ipn.nom,'') || ' ' || coalesce(ipn.prenom,'')) like '%${qn}%')` : '');
+  // grade / type de contrat appliqués aux sections qui partent des lots : il faut un contrat correspondant ce jour-là
+  f.cu = (u, d) => (f.c ? ` and exists (select 1 from contrats c where c.utilisateur_id = ${u} and c.statut <> 'FRGEN' and c.date_debut <= ${d} and coalesce(c.date_fin, ${FIN}) >= ${d}${f.c})` : '');
   return { du, au, f };
 }
 
@@ -51,7 +59,7 @@ with c0 as (
 select c.id, c.utilisateur_id, c.statut, c.nature_contrat as nature, coalesce(m.code_mission, '(sans mission)') as mission,
        ${VILLE_NOM} as ville, c.date_debut, c.date_fin, c.premiere_entree
 from c0 c left join missions m on m.id = c.mission_id
-where c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${du}' ${f.mo} ${f.c}
+where c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${du}' ${f.mo} ${f.c}${f.u('c.utilisateur_id')}
 order by c.date_debut`,
   };
 }
@@ -74,7 +82,7 @@ from contrats c
 join missions m on m.id = c.mission_id
 ${JOIN_NOM('ip', 'c.utilisateur_id')}
 left join lots_agg la on la.utilisateur_id = c.utilisateur_id and la.mission_id = c.mission_id
-where c.statut <> 'FRGEN' and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${du}' ${f.m} ${f.c}
+where c.statut <> 'FRGEN' and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${du}' ${f.m} ${f.c}${f.u('c.utilisateur_id')}
 order by c.date_debut desc limit 2000`,
     // salariés ayant travaillé (lot) sur une mission sans aucun contrat pour cette mission
     sans_contrat: `
@@ -83,7 +91,7 @@ select l.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission, ${V
 from lots l
 join missions m on m.id = l.mission_id
 ${JOIN_NOM('ip', 'l.utilisateur_id')}
-where l.date between '${du}' and '${au}' and l.absence_id is null ${f.m}
+where l.date between '${du}' and '${au}' and l.absence_id is null ${f.m}${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}
   and not exists (select 1 from contrats c where c.utilisateur_id = l.utilisateur_id and c.mission_id = l.mission_id)
 group by 1,2,3,4,5 order by 6 limit 1000`,
   };
@@ -104,7 +112,7 @@ join contrats c on c.id = a.contrat_id
 join types_avenants t on t.id = a.type_avenant_id
 join missions m on m.id = coalesce(a.mission_id, c.mission_id)
 ${JOIN_NOM('ip', 'c.utilisateur_id')}
-where t.categorie = 'avenant' and a.created_at::date between '${du}' and '${au}' ${f.m} ${f.c}
+where t.categorie = 'avenant' and a.created_at::date between '${du}' and '${au}' ${f.m} ${f.c}${f.u('c.utilisateur_id')}
 order by a.created_at desc limit 2000`,
   };
 }
@@ -120,7 +128,7 @@ from contrats c
 left join missions m on m.id = c.mission_id
 ${JOIN_NOM('ip', 'c.utilisateur_id')}
 where c.nature_contrat = 'cdi' and c.statut <> 'FRGEN'
-  and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${au}' ${f.mo} ${f.c}
+  and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${au}' ${f.mo} ${f.c}${f.u('c.utilisateur_id')}
 order by c.utilisateur_id, c.date_debut desc`,
     // indicateurs par CDI et par mission, depuis l'entrée du salarié
     missions: `
@@ -128,7 +136,7 @@ with cdi as (
   select distinct on (c.utilisateur_id) c.utilisateur_id,
          (select min(x.date_debut) from contrats x where x.utilisateur_id = c.utilisateur_id) as entree
   from contrats c where c.nature_contrat = 'cdi' and c.statut <> 'FRGEN'
-    and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${au}'
+    and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${au}'${f.u('c.utilisateur_id')}
   order by c.utilisateur_id, c.date_debut desc)
 select cdi.utilisateur_id, m.code_mission as mission, min(l.date) as debut, max(l.date) as fin,
        count(*) as nb_lots,
@@ -154,7 +162,7 @@ function dossiers(p) {
     liste: `
 with actifs as (
   select distinct c.utilisateur_id from contrats c left join missions m on m.id = c.mission_id
-  where c.statut <> 'FRGEN' and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${au}' ${f.mo} ${f.c})
+  where c.statut <> 'FRGEN' and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${au}' ${f.mo} ${f.c}${f.u('c.utilisateur_id')})
 select a.utilisateur_id, ${nom('ip')} as salarie,
   array_remove(array[
     case when length(regexp_replace(coalesce(ip.numero_de_securite_sociale,''), '\\D', '', 'g')) not in (13,15) then 'N° de sécurité sociale' end,
@@ -183,7 +191,7 @@ left join absences a on a.id = l.absence_id
 left join types_absences t on t.id = a.type_absence_id
 where l.date between '${du}' and '${au}'
   and l.date < current_date -- la journée en cours n'est pas encore saisie
-  and (l.absence_id is not null or coalesce(l.nombre_horaires_remuneration,0) < 7) ${f.m}`;
+  and (l.absence_id is not null or coalesce(l.nombre_horaires_remuneration,0) < 7) ${f.m}${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}`;
   return {
     // Taux de présence / d'absence : mêmes définitions que /indicateurs (cf. NOTE-INDICATEURS.md)
     taux: `
@@ -197,7 +205,7 @@ join missions m on m.id = l.mission_id
 left join absences a on a.id = l.absence_id
 left join types_absences t on t.id = a.type_absence_id
 where l.date between '${du}' and '${au}' and l.date <= current_date
-  and (coalesce(l.heures_remuneration_completes, true) or l.date < current_date) ${f.m}
+  and (coalesce(l.heures_remuneration_completes, true) or l.date < current_date) ${f.m}${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}
 group by 1 order by 1`,
     par_code: `
 select m.code_mission as mission, to_char(l.date,'YYYY-MM') as mois, (l.absence_id is not null) as qualifiee,
@@ -216,7 +224,7 @@ left join absences a on a.id = l.absence_id
 left join types_absences t on t.id = a.type_absence_id
 ${JOIN_NOM('ip', 'l.utilisateur_id')}
 where l.date between '${du}' and '${au}' and l.date <= current_date
-  and (coalesce(l.heures_remuneration_completes, true) or l.date < current_date) ${f.m}
+  and (coalesce(l.heures_remuneration_completes, true) or l.date < current_date) ${f.m}${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}
 order by l.date desc, m.code_mission limit 2000`,
   };
 }
@@ -239,14 +247,14 @@ join missions m on m.id = coalesce(a.mission_id, c.mission_id)
 ${JOIN_NOM('ip', 'c.utilisateur_id')}
 ${JOIN_NOM('re', 'm.responsable_equipe_id')}
 ${JOIN_NOM('rm', 'm.responsable_mission_id')}
-where t.categorie in ('fin_period_essai','rupture') and a.oneflow_status in ('signe','publie') and a.created_at::date between '${du}' and '${au}' ${f.m} ${f.c}
+where t.categorie in ('fin_period_essai','rupture') and a.created_at::date between '${du}' and '${au}' ${f.m} ${f.c}${f.u('c.utilisateur_id')}
 order by a.created_at desc limit 2000`,
     // dénominateur des taux (définition /indicateurs « Taux de FPE ») : contrats du périmètre sur la période
     base: `
 select m.code_mission as mission, count(distinct c.id) as contrats
 from contrats c join missions m on m.id = c.mission_id
 where c.statut <> 'FRGEN'
-  and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${du}' ${f.m} ${f.c}
+  and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${du}' ${f.m} ${f.c}${f.u('c.utilisateur_id')}
 group by 1`,
   };
 }
@@ -267,7 +275,7 @@ left join lateral (
   order by c.date_debut desc limit 1) c on true
 left join missions m on m.id = c.mission_id
 ${JOIN_NOM('ip', 'ep.utilisateur_id')}
-where ep.element_paie_type in ('acompte','saisie_arret') and ep.created_at::date between '${du}' and '${au}' ${f.mo}
+where ep.element_paie_type in ('acompte','saisie_arret') and ep.created_at::date between '${du}' and '${au}' ${f.mo} ${f.c}${f.u('ep.utilisateur_id')}
 order by ep.created_at desc limit 2000`,
   };
 }
@@ -283,13 +291,15 @@ with elig as (
          l.horaires_remuneration_apres_midi_debut as a1, l.horaires_remuneration_apres_midi_fin as a2
   from lots l
   where l.date between '${du}' and '${au}' and l.absence_id is null
-    and l.horaires_remuneration_matin_debut is not null and l.horaires_remuneration_apres_midi_debut is not null),
+    and l.horaires_remuneration_matin_debut is not null and l.horaires_remuneration_apres_midi_debut is not null${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}),
 att as (
-  select t.utilisateur_id, t.date_lot, t.created_at from attributions_ticket_restaurant t
-  where t.date_lot between '${du}' and '${au}'),
+  select t.utilisateur_id, t.date_lot, t.created_at,
+         (select l2.mission_id from lots l2 where l2.utilisateur_id = t.utilisateur_id and l2.date = t.date_lot limit 1) as mission_id
+  from attributions_ticket_restaurant t
+  where t.date_lot between '${du}' and '${au}'${f.u('t.utilisateur_id')}${f.cu('t.utilisateur_id','t.date_lot')}),
 j as (
   select coalesce(e.date, a.date_lot) as date, coalesce(e.utilisateur_id, a.utilisateur_id) as utilisateur_id,
-         e.lot_id, e.mission_id, e.m1, e.m2, e.a1, e.a2,
+         e.lot_id, coalesce(e.mission_id, a.mission_id) as mission_id, e.m1, e.m2, e.a1, e.a2,
          (e.lot_id is not null) as droit, (a.date_lot is not null) as attribue,
          (e.lot_id is not null and a.date_lot is not null and e.updated_at > a.created_at) as modifie_apres
   from elig e full join att a on a.utilisateur_id = e.utilisateur_id and a.date_lot = e.date)`;
@@ -301,7 +311,7 @@ select coalesce(m.code_mission,'(sans mission)') as mission,
        count(*) filter (where j.attribue and not j.droit) as attribues_sans_droit,
        count(*) filter (where j.modifie_apres) as modifies_apres
 from j left join missions m on m.id = j.mission_id
-where (m.id is null or (true ${f.m}))
+where true ${f.mo}
 group by 1 order by 4 desc`,
     ecarts: `${full}
 select j.date, j.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission,
@@ -309,7 +319,7 @@ select j.date, j.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as miss
        j.m1, j.m2, j.a1, j.a2
 from j left join missions m on m.id = j.mission_id
 ${JOIN_NOM('ip', 'j.utilisateur_id')}
-where (j.droit <> j.attribue or j.modifie_apres) and (m.id is null or (true ${f.m}))
+where (j.droit <> j.attribue or j.modifie_apres) ${f.mo}
 order by j.date desc limit 1500`,
   };
 }
@@ -323,7 +333,7 @@ function visites(p) {
 with actifs as (
   select distinct on (c.utilisateur_id) c.utilisateur_id, c.statut, c.nature_contrat, coalesce(m.code_mission, '(sans mission)') as code_mission
   from contrats c left join missions m on m.id = c.mission_id
-  where c.statut <> 'FRGEN' and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${au}' ${f.mo} ${f.c}
+  where c.statut <> 'FRGEN' and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${au}' ${f.mo} ${f.c}${f.u('c.utilisateur_id')}
   order by c.utilisateur_id, c.date_debut desc),
 nb as (select utilisateur_id, count(distinct mission_id) as nb_missions from contrats where statut <> 'FRGEN' group by 1)
 select a.utilisateur_id, ${nom('ip')} as salarie, a.statut, a.nature_contrat as nature, a.code_mission as mission,

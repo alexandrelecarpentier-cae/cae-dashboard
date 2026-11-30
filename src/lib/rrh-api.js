@@ -23,8 +23,13 @@ export async function handleRrh(url, env) {
   const ville = url.searchParams.get('ville') || '';
   if (ville && !/^[\p{L} '’-]{2,40}$/u.test(ville)) return jsonResponse({ error: 'ville invalide' }, 400);
 
+  const nom = (url.searchParams.get('nom') || '').trim();
+  if (nom && (nom.length > 60 || /[\u0000-\u001f]/.test(nom))) return jsonResponse({ error: 'nom invalide' }, 400);
+  const client = (url.searchParams.get('client') || '').trim();
+  if (client && (client.length > 80 || /[\u0000-\u001f]/.test(client))) return jsonResponse({ error: 'client invalide' }, 400);
+
   const queries = buildRrhQueries(section, {
-    du, au, mission, ville,
+    du, au, mission, ville, nom, client,
     statut: url.searchParams.get('statut') || '',
     nature: url.searchParams.get('nature') || '',
   });
