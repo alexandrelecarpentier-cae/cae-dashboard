@@ -2,6 +2,7 @@
 // Chaque section renvoie un objet { nomDuJeuDeDonnées: "SQL" } ; l'API les exécute à la suite (jamais en parallèle).
 // Les agrégations fines (effectif max, taux, regroupements) sont faites côté page pour que les filtres restent instantanés.
 
+import { CODES_ABSENCE_IGNORES } from './sql-salarie.js';
 import { excludeClientsClause } from './excluded-clients.js';
 
 const STATUTS = ['RD', 'RDC', 'RDE', 'RDE+', 'RE', 'RER', 'RERF', 'REF', 'RM'];
@@ -88,7 +89,7 @@ function avenants(p) {
   const { du, au, f } = ctx(p);
   return {
     liste: `
-select a.id, c.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission, ${VILLE} as ville,
+select a.id, c.id as contrat_id, c.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission, ${VILLE} as ville,
        c.statut, t.libelle as type_avenant, a.oneflow_status as statut_signature,
        a.created_at::date as date_envoi,
        case when a.oneflow_status = 'signe' then a.updated_at::date end as date_signature,
@@ -125,11 +126,16 @@ with cdi as (
     and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${au}'
   order by c.utilisateur_id, c.date_debut desc)
 select cdi.utilisateur_id, m.code_mission as mission, min(l.date) as debut, max(l.date) as fin,
-       count(*) as nb_lots, count(*) filter (where l.absence_id is not null) as nb_absences,
-       round(sum(coalesce(l.nombre_horaires_rue,0))::numeric,1) as heures_rue
+       count(*) as nb_lots,
+       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) = 0 and t.code is not null and t.code not in ${CODES_ABSENCE_IGNORES}) as nb_absences,
+       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) = 0 and t.code in ${CODES_ABSENCE_IGNORES}) as nb_ignorees,
+       round(sum(case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_rue,0) else 0 end)::numeric,1) as heures_rue
 from cdi
 join lots l on l.utilisateur_id = cdi.utilisateur_id and l.date >= cdi.entree and l.date <= '${au}'
+  and (coalesce(l.heures_remuneration_completes, true) or l.date < current_date)
 join missions m on m.id = l.mission_id
+left join absences ab on ab.id = l.absence_id
+left join types_absences t on t.id = ab.type_absence_id
 where true ${f.m}
 group by 1,2 order by 1, 3`,
   };
@@ -174,6 +180,20 @@ where l.date between '${du}' and '${au}'
   and l.date < current_date -- la journée en cours n'est pas encore saisie
   and (l.absence_id is not null or coalesce(l.nombre_horaires_remuneration,0) < 7) ${f.m}`;
   return {
+    // Taux de présence / d'absence : mêmes définitions que /indicateurs (cf. NOTE-INDICATEURS.md)
+    taux: `
+select m.code_mission as mission,
+       count(*) as lots,
+       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) > 0) as presents,
+       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) = 0 and t.code in ${CODES_ABSENCE_IGNORES}) as ignorees,
+       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) = 0 and t.code is not null and t.code not in ${CODES_ABSENCE_IGNORES}) as absences
+from lots l
+join missions m on m.id = l.mission_id
+left join absences a on a.id = l.absence_id
+left join types_absences t on t.id = a.type_absence_id
+where l.date between '${du}' and '${au}' and l.date <= current_date
+  and (coalesce(l.heures_remuneration_completes, true) or l.date < current_date) ${f.m}
+group by 1 order by 1`,
     par_code: `
 select m.code_mission as mission, to_char(l.date,'YYYY-MM') as mois, (l.absence_id is not null) as qualifiee,
        coalesce(t.code,'-') as code, coalesce(t.libelle,'Non qualifiée') as libelle,
@@ -209,11 +229,11 @@ ${JOIN_NOM('re', 'm.responsable_equipe_id')}
 ${JOIN_NOM('rm', 'm.responsable_mission_id')}
 where t.categorie in ('fin_period_essai','rupture') and a.oneflow_status in ('signe','publie') and a.created_at::date between '${du}' and '${au}' ${f.m} ${f.c}
 order by a.created_at desc limit 2000`,
-    // dénominateur des taux : salariés ayant un contrat signé sur la mission (période)
+    // dénominateur des taux (définition /indicateurs « Taux de FPE ») : contrats du périmètre sur la période
     base: `
-select m.code_mission as mission, count(distinct c.utilisateur_id) as salaries_signes
+select m.code_mission as mission, count(distinct c.id) as contrats
 from contrats c join missions m on m.id = c.mission_id
-where c.oneflow_status = 'signe' and c.statut <> 'FRGEN'
+where c.statut <> 'FRGEN'
   and c.date_debut <= '${au}' and coalesce(c.date_fin, ${FIN}) >= '${du}' ${f.m} ${f.c}
 group by 1`,
   };
