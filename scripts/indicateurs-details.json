@@ -25,7 +25,7 @@
 "e": "Trois journées à 7,5 h, 8 h et 0 h → 15,5 h (la journée à 0 h n'est pas présente).",
 "v": "lots.nombre_horaires_remuneration (≠ 0 = journée présente)",
 "fmt": "Entier ou 1 décimale",
-"tt": "Heures rém. ; Nb heures payées / rémunérées"
+"tt": "Heures rém. ; Nb heures rémunérées"
 },
 "Heures par salarié et par mission": {
 "f": "Pour chaque couple (salarié, mission) : SOMME(heures rémunérées) et SOMME(heures de rue) ; le salarié est listé s'il a au moins une journée présente",
