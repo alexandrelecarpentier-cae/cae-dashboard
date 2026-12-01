@@ -94,13 +94,13 @@ export async function runCardQuery(env, cardId, missionId) {
 // pas plafonné à 2000 lignes (contrairement à l'affichage dans Metabase).
 export const RH_DASHBOARD_ID = 39;
 
-export async function runDashcardQuery(env, dashcardId, cardId, parameters) {
+export async function runDashcardQuery(env, dashcardId, cardId, parameters, formatRows = false) {
   const res = await fetch(
     `${env.METABASE_URL}/api/dashboard/${RH_DASHBOARD_ID}/dashcard/${dashcardId}/card/${cardId}/query/json`,
     {
       method: 'POST',
       headers: { 'x-api-key': env.METABASE_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ parameters: parameters || [], format_rows: false }),
+      body: JSON.stringify({ parameters: parameters || [], format_rows: !!formatRows }),
     },
   );
   if (!res.ok) {

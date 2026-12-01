@@ -140,7 +140,7 @@ async function handleRhCards(url, env, group) {
       // le filtre « nom » des cartes est une égalité exacte : on le remplace par une recherche partielle appliquée après coup
       const { parameters, error } = buildParameters(url, c.filters.filter((k) => k !== 'nom'));
       if (error) return jsonResponse({ error }, 400);
-      calls.push(runDashcardQuery(env, c.dashcard, c.card, parameters));
+      calls.push(runDashcardQuery(env, c.dashcard, c.card, parameters, tabKey === 'paie'));
     }
     const first = await Promise.all(calls);
     indep.forEach(([c, i], k) => { results[i] = first[k]; raw[i] = applyPostFilters(dropExcludedClients(first[k]), url, post(c)); });
@@ -152,13 +152,14 @@ async function handleRhCards(url, env, group) {
       // période : exactement celle choisie dans le filtre de la page
       const { parameters, error } = buildParameters(url, c.filters);
       if (error) return jsonResponse({ error }, 400);
-      const res = normalizeAbsenceKeys(await runDashcardQuery(env, c.dashcard, c.card, parameters));
+      const res = normalizeAbsenceKeys(await runDashcardQuery(env, c.dashcard, c.card, parameters, tabKey === 'paie'));
       results[i] = res;
       const ids = new Set(src.map((r) => String(r[c.restrictTo.fromKey] ?? '').trim()));
       raw[i] = applyPostFilters(dropExcludedClients(res), url, post(c)).filter((r) => ids.has(String(r[c.restrictTo.key] ?? '').trim()));
     }
     // /rh-export : valeurs converties au format Silae (cf. silae-format.js), après tous les filtres.
-    const silae = group === 'export' ? newSilaeContext() : null;
+    // l'onglet Export de paie reprend tel quel le format du dashboard Metabase (pas de conversion Silae)
+    const silae = group === 'export' && tabKey !== 'paie' ? newSilaeContext() : null;
     const tables = tab.cards.map((c, i) => {
       const rows = raw[i];
       return {
