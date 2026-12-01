@@ -81,6 +81,24 @@ function buildParameters(url, filterKeys) {
 // Les cartes ne permettent pas de filtrer les clients exclus en amont : quand
 // une colonne "Clients → Nom" est présente, on écarte ces lignes après coup
 // (même logique que /api/rm-missions).
+// Via le dashboard, la carte « Export Paie 2 » renvoie les noms de colonnes affichés (« Type Absence → Code », « Absences → Fin: Jour »,
+// « … → Matricule »…) et non code / fin / debut / libelle / matricule : on les ramène aux noms attendus par le format Silae.
+function normalizeAbsenceKeys(rows) {
+  if (!Array.isArray(rows)) return [];
+  const map = (k) => {
+    if (['code', 'VALEUR', 'fin', 'debut', 'libelle', 'matricule'].includes(k)) return k;
+    const l = k.toLowerCase();
+    if (/matricule/.test(l)) return 'matricule';
+    if (/fin(\b|:)/.test(l)) return 'fin';
+    if (/deb/.test(l)) return 'debut';
+    if (/libell/.test(l)) return 'libelle';
+    if (/code/.test(l)) return 'code';
+    if (/valeur/.test(l)) return 'VALEUR';
+    return k;
+  };
+  return rows.map((r) => Object.fromEntries(Object.entries(r || {}).map(([k, v]) => [map(k), v])));
+}
+
 function dropExcludedClients(rows) {
   if (!Array.isArray(rows)) return [];
   return rows.filter((r) => !(r && EXCLUDED_CLIENT_NAMES.includes(r['Clients → Nom'])));
@@ -134,7 +152,7 @@ async function handleRhCards(url, env, group) {
       // période : exactement celle choisie dans le filtre de la page
       const { parameters, error } = buildParameters(url, c.filters);
       if (error) return jsonResponse({ error }, 400);
-      const res = await runDashcardQuery(env, c.dashcard, c.card, parameters);
+      const res = normalizeAbsenceKeys(await runDashcardQuery(env, c.dashcard, c.card, parameters));
       results[i] = res;
       const ids = new Set(src.map((r) => String(r[c.restrictTo.fromKey] ?? '').trim()));
       raw[i] = applyPostFilters(dropExcludedClients(res), url, post(c)).filter((r) => ids.has(String(r[c.restrictTo.key] ?? '').trim()));
