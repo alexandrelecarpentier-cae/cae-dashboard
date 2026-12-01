@@ -37,7 +37,7 @@ const TABS = {
         // la carte n'a que le filtre date : mission (colonne « Codes analytiques ») et salarié sont appliqués après coup
         { title: 'Export de paie', dashcard: 351, card: 290, filters: ['date'], postFilters: ['nom', 'code:Codes analytiques'] },
         // feuille 2 : absences des salariés présents sur la feuille 1 (mêmes filtres mission / salarié), d'où le restrictTo
-        { title: 'Absences (export paie 2)', dashcard: 665, card: 540, filters: ['date', 'client'], restrictTo: { from: 0, key: 'matricule', fromKey: 'Matricule', monthCols: ['FILTRE_ANNEE', 'FILTRE_MOIS'] } },
+        { title: 'Absences (export paie 2)', dashcard: 665, card: 540, filters: ['date', 'client'], restrictTo: { from: 0, key: 'matricule', fromKey: 'Matricule' } },
       ],
     },
     dpae: { cards: [{ title: 'Export DPAE', dashcard: 502, card: 384, filters: ['date', 'code'], postFilters: ['nom'] }] },
@@ -66,10 +66,10 @@ function readFilterValue(url, key) {
   return { value: v };
 }
 
-function buildParameters(url, filterKeys, overrides = {}) {
+function buildParameters(url, filterKeys) {
   const parameters = [];
   for (const key of filterKeys) {
-    const { value, error } = overrides[key] ? { value: overrides[key] } : readFilterValue(url, key);
+    const { value, error } = readFilterValue(url, key);
     if (error) return { error };
     if (value == null) continue;
     const f = FILTERS[key];
@@ -116,16 +116,6 @@ async function handleRhCards(url, env, group) {
     const results = new Array(tab.cards.length);
     const raw = [];
     const post = (c) => [...new Set([...(c.postFilters || []), ...(c.filters.includes('nom') ? ['nom'] : [])])];
-    const monthRange = (rows, cols) => {
-      // mois de paie lus dans la carte de départ (ex. FILTRE_ANNEE / FILTRE_MOIS) → du 1er du premier mois au dernier jour du dernier mois
-      const ms = rows.map((r) => [Number(r[cols[0]]), Number(r[cols[1]])]).filter(([y, m]) => y > 2000 && m >= 1 && m <= 12).map(([y, m]) => y * 12 + (m - 1));
-      if (!ms.length) return null;
-      const lo = Math.min(...ms), hi = Math.max(...ms);
-      const ym = (n) => ({ y: Math.floor(n / 12), m: (n % 12) + 1 });
-      const a0 = ym(lo), b0 = ym(hi), last = new Date(Date.UTC(b0.y, b0.m, 0)).getUTCDate();
-      const p2 = (x) => String(x).padStart(2, '0');
-      return `${a0.y}-${p2(a0.m)}-01~${b0.y}-${p2(b0.m)}-${p2(last)}`;
-    };
     const indep = tab.cards.map((c, i) => [c, i]).filter(([c]) => !c.restrictTo);
     const calls = [];
     for (const [c] of indep) {
@@ -140,9 +130,9 @@ async function handleRhCards(url, env, group) {
       const c = tab.cards[i];
       if (!c.restrictTo) continue;
       const src = raw[c.restrictTo.from] || [];
-      const range = monthRange(src, c.restrictTo.monthCols);
-      if (!src.length || !range) { results[i] = []; raw[i] = []; continue; }
-      const { parameters, error } = buildParameters(url, c.filters, { date: range });
+      if (!src.length) { results[i] = []; raw[i] = []; continue; }
+      // période : exactement celle choisie dans le filtre de la page
+      const { parameters, error } = buildParameters(url, c.filters);
       if (error) return jsonResponse({ error }, 400);
       const res = await runDashcardQuery(env, c.dashcard, c.card, parameters);
       results[i] = res;
