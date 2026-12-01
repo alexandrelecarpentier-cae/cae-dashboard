@@ -36,7 +36,8 @@ const TABS = {
       cards: [
         // la carte n'a que le filtre date : mission (colonne « Codes analytiques ») et salarié sont appliqués après coup
         { title: 'Export de paie', dashcard: 351, card: 290, filters: ['date'], postFilters: ['nom', 'code:Codes analytiques'] },
-        { title: 'Absences (export paie 2)', dashcard: 665, card: 540, filters: ['code', 'date', 'nom', 'client'] },
+        // feuille 2 : absences des salariés présents sur la feuille 1 (mêmes filtres mission / salarié), d'où le restrictTo
+        { title: 'Absences (export paie 2)', dashcard: 665, card: 540, filters: ['date', 'client'], restrictTo: { from: 0, key: 'matricule', fromKey: 'Matricule' } },
       ],
     },
     dpae: { cards: [{ title: 'Export DPAE', dashcard: 502, card: 384, filters: ['date', 'code'], postFilters: ['nom'] }] },
@@ -122,10 +123,17 @@ async function handleRhCards(url, env, group) {
     const results = await Promise.all(calls);
     // /rh-export : valeurs converties au format Silae (cf. silae-format.js), après tous les filtres.
     const silae = group === 'export' ? newSilaeContext() : null;
+    const raw = [];
     const tables = tab.cards.map((c, i) => {
       // postFilters = filtres que la carte Metabase ignore : appliqués ici sur le texte des lignes.
       const post = [...new Set([...(c.postFilters || []), ...(c.filters.includes('nom') ? ['nom'] : [])])];
-      const rows = applyPostFilters(dropExcludedClients(results[i]), url, post);
+      let rows = applyPostFilters(dropExcludedClients(results[i]), url, post);
+      // restrictTo : ne garde que les lignes dont l'identifiant figure dans un autre tableau déjà filtré (ici : absences des salariés de l'export de paie)
+      if (c.restrictTo) {
+        const ids = new Set((raw[c.restrictTo.from] || []).map((r) => String(r[c.restrictTo.fromKey] ?? '').trim()));
+        rows = rows.filter((r) => ids.has(String(r[c.restrictTo.key] ?? '').trim()));
+      }
+      raw[i] = rows;
       return {
         title: c.title,
         filters: c.filters,
