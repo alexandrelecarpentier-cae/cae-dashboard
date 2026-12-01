@@ -168,7 +168,7 @@
     <div class="filter-field" style="width:220px;"><div class="filter-label">Mission</div><select class="control" id="mission"><option value="">Toutes les missions</option></select></div>
     <div class="filter-field" style="width:130px;"><div class="filter-label">Ville</div><select class="control" id="ville"><option value="">Toutes</option></select></div>
     <div class="filter-field" style="width:120px;"><div class="filter-label">Statut</div>
-      <select class="control" id="statut"><option value="">Tous</option><option>RD</option><option>RDC</option><option>RDE</option><option>RE</option><option>RER</option><option>RM</option></select></div>
+      <select class="control" id="statut"><option value="">Tous</option><option>RD</option><option>RDC</option><option value="RDE">RDE (dont RDE+)</option><option value="RE">RE (dont RER, RERF, REF)</option><option>RM</option></select></div>
     <div class="filter-field" style="width:170px;"><div class="filter-label">Salarié</div><input class="control" type="text" id="nom" placeholder="Tous" autocomplete="off"></div>
     <div class="filter-field" style="width:190px;"><div class="filter-label">Client</div><select class="control" id="client"><option value="">Tous</option></select></div>
     <div class="filter-field" style="width:130px;"><div class="filter-label">Contrat</div>
@@ -235,7 +235,7 @@ const FM = {
 };
 const isSel = (key) => { const m = (FM[cur] || {})[key]; return !!m && m[1] !== '' && G(m[0]) === m[1]; };
 // rappel des filtres appliqués, affiché au-dessus des listes ; extra = filtres de lecture pertinents pour la liste
-function recap(extra = [], panel = null) {
+function recap(extra = [], panel = null, partial = {}) {
   // panel = liste des filtres acceptés par le tableau (date, code, nom, client, tr) ; null pour les listes du dashboard
   const txt = (id) => { const el = $(id); return el.tagName === 'SELECT' ? (el.options[el.selectedIndex] || {}).text : el.value.trim(); };
   const ok = (k) => !panel || panel.includes(k);
@@ -247,8 +247,10 @@ function recap(extra = [], panel = null) {
   });
   if (panel && panel.includes('tr') && ST['titres.tr']) c.push([GLAB.tr, ST['titres.tr']]);
   extra.forEach((k) => { if (G(k)) c.push([GLAB[k], gtxt(k)]); });
-  const ign = panel ? [['ville', 'ville'], ['statut', 'grade'], ['nature', 'type de contrat']].filter(([id]) => S[id]).map((x) => x[1]) : [];
-  return `<div class="recap"><b>Filtres appliqués :</b>${c.length ? c.map((x) => `<span class="chip"><b>${esc(x[0])}</b> ${esc(x[1])}</span>`).join('') : '<span class="chip">aucun</span>'}${ign.length ? `<span>(${esc(ign.join(', '))} : sans effet sur ce tableau)</span>` : ''}</div>`;
+  const ign = panel ? [['ville', 'ville'], ['statut', 'grade'], ['nature', 'type de contrat']].filter(([id]) => S[id]).map((x) => x[1])
+    .concat([['mission', 'code', 'mission'], ['client', 'client', 'client'], ['nom', 'nom', 'salarié']].filter(([id, k]) => S[id] && !panel.includes(k) && !(partial || {})[k]).map((x) => x[2])) : [];
+  const part = Object.entries(partial || {}).filter(([k]) => ({ client: S.client, nom: S.nom, code: S.mission }[k])).map(([k, v]) => `${k === 'code' ? 'mission' : k === 'nom' ? 'salarié' : k} : ${v}`);
+  return `<div class="recap"><b>Filtres appliqués :</b>${c.length ? c.map((x) => `<span class="chip"><b>${esc(x[0])}</b> ${esc(x[1])}</span>`).join('') : '<span class="chip">aucun</span>'}${ign.length ? `<span>(${esc(ign.join(', '))} : sans effet sur ce tableau)</span>` : ''}${part.length ? `<span>(${esc(part.join(' ; '))})</span>` : ''}</div>`;
 }
 
 const kpi = (v, label, tip, cls = '', key) => `<div class="kpi ${cls} ${key ? 'clk' : ''} ${key && isSel(key) ? 'sel' : ''}" ${key ? `data-flt="${key}"` : ''} title="${esc((tip || '') + (key ? ' Cliquer pour filtrer la liste.' : ''))}"><div class="val">${esc(v)}</div><div class="lbl">${esc(label)}</div></div>`;
@@ -470,7 +472,7 @@ function mountPanel(box, cfg) {
     saveBlob(buildXlsx(sheets), slug(P.data.tables[0].title) + '-' + new Date().toISOString().slice(0, 10) + '.xlsx');
   }
   function render() {
-    const d = P.data; let h = recap([], cfg.filters) + (cfg.showOnly ? '<div class="section-sub">Le tableau des absences n’est pas affiché : il figure uniquement dans la feuille 2 de l’export Excel.</div>' : '');
+    const d = P.data; let h = recap([], cfg.filters, cfg.partial) + (cfg.showOnly ? '<div class="section-sub">Le tableau des absences n’est pas affiché : il figure uniquement dans la feuille 2 de l’export Excel.</div>' : '');
     if (d.note) h += `<div class="section-sub" style="margin-top:6px;">${esc(d.note)}</div>`;
     d.tables.forEach((t, i) => {
       if (!shown(i)) return;
@@ -497,9 +499,9 @@ const TABS = [
   ['cdi', 'CDI terrain', rCdi], ['dossiers', 'Dossiers salariés', rDossiers], ['absences', 'Absences', rAbsences],
   ['fpe', 'FPE & ruptures', rFpe], ['acomptes', 'Acomptes & saisies', rAcomptes], ['titres', 'Titres-restaurant', rTitres], ['visites', 'Visites médicales', rVisites],
   ['check', 'Check RH paie', rCard, { name: 'check', api: '/api/rh-suivi', tab: 'check', filters: ['date', 'code', 'client', 'nom'], csvDates: true }],
-  ['identite', 'Expiration identité', rCard, { name: 'identite', api: '/api/rh-suivi', tab: 'identite', filters: [], csvDates: true }],
-  ['paie', 'Export de paie', rCard, { name: 'paie', api: '/api/rh-export', tab: 'paie', filters: ['date', 'code', 'nom', 'client'], dropFirst: 3, showOnly: [0] }],
-  ['dpae', 'Export DPAE', rCard, { name: 'dpae', api: '/api/rh-export', tab: 'dpae', filters: ['date', 'code'] }],
+  ['identite', 'Expiration identité', rCard, { name: 'identite', api: '/api/rh-suivi', tab: 'identite', filters: ['nom'], csvDates: true }],
+  ['paie', 'Export de paie', rCard, { name: 'paie', api: '/api/rh-export', tab: 'paie', filters: ['date', 'code', 'nom', 'client'], dropFirst: 3, showOnly: [0], partial: { client: 'feuille 2 de l’export Excel seulement' } }],
+  ['dpae', 'Export DPAE', rCard, { name: 'dpae', api: '/api/rh-export', tab: 'dpae', filters: ['date', 'code', 'nom'] }],
 ];
 const SWILE = { name: 'swile', api: '/api/rh-suivi', tab: 'swile', filters: ['date', 'tr', 'nom'], csvDates: true };
 function rCard() { return '<div id="cardBox"></div>'; }
@@ -542,7 +544,7 @@ async function show() {
 // ---------- Effectifs ----------
 function rEffectifs(j) {
   const rows = j.data.contrats.map((r) => ({ ...r, d: d10(r.date_debut), f: d10(r.date_fin) || '9999-12-31', pe: d10(r.premiere_entree) }));
-  const du = $('du').value, au = $('au').value;
+  const du = SNAP.du, au = SNAP.au;
   const actifAu = (r, day) => r.d <= day && r.f >= day;
   const aujourdhui = rows.filter((r) => actifAu(r, au));
   const salAu = uniq(aujourdhui.map((r) => r.utilisateur_id)).length;
@@ -632,7 +634,7 @@ function rCdi(j) {
   const alerte = (s) => CDI_REGLES.tauxAbsenceMax != null && s.base > 0 && (100 * s.ab) / s.base > CDI_REGLES.tauxAbsenceMax;
   const all = L.map((r) => ({ ...r, s: stats(r.utilisateur_id) }));
   const rows = k === 'alerte' ? all.filter((r) => alerte(r.s)) : all;
-  return sec('Indicateurs globaux', 'Cliquer sur un indicateur pour filtrer la liste.') + grid([kpi(L.length, 'CDI terrain en cours', `Au ${fr($('au').value)}, hors FRGEN.`, '', 'tous'), kpi(cnt(all, (r) => alerte(r.s)), 'CDI en alerte', CDI_REGLES.tauxAbsenceMax == null ? 'Règles d’alerte à définir avec le service RH.' : 'Taux d’absence au-dessus du seuil.', 'ko', 'alerte')])
+  return sec('Indicateurs globaux', 'Cliquer sur un indicateur pour filtrer la liste.') + grid([kpi(L.length, 'CDI terrain en cours', `Au ${fr(SNAP.au)}, hors FRGEN.`, '', 'tous'), kpi(cnt(all, (r) => alerte(r.s)), 'CDI en alerte', CDI_REGLES.tauxAbsenceMax == null ? 'Règles d’alerte à définir avec le service RH.' : 'Taux d’absence au-dessus du seuil.', 'ko', 'alerte')])
     + (CDI_REGLES.tauxAbsenceMax == null ? note('Les alertes s’activeront dès que les règles (seuil de taux d’absence, etc.) seront renseignées en haut de la page (CDI_REGLES).', true) : '')
     + sec(k === 'alerte' ? 'Liste filtrée : CDI en alerte' : 'Liste des CDI', 'Cliquer un salarié pour voir ses missions. Taux d’absence : définition /indicateurs.') + recap(['cdi']) + card(rows.length ? rows.map((r) => `<details><summary>${people(r)} — ${esc(grade(r.statut))}, entré le ${fr(r.entree)} · ${r.s.ms.length} missions · taux d’absence ${pct(r.s.ab, r.s.base)} ${alerte(r.s) ? tag('Alerte', 'ko') : ''}</summary>`
       + table([{ k: 'mission', l: 'Mission' }, { l: 'Du', f: (x) => fr(x.debut) }, { l: 'Au', f: (x) => fr(x.fin) }, { k: 'nb_lots', l: 'Lots', n: 1 }, { k: 'nb_absences', l: 'Absences', n: 1 }, { l: 'Taux d’absence', n: 1, f: (x) => pct(Number(x.nb_absences), Number(x.nb_lots) - Number(x.nb_ignorees)) }, { k: 'heures_rue', l: 'Heures de rue', n: 1 }], r.s.ms) + '</details>').join('') : '<div class="empty">Rien à signaler.</div>');

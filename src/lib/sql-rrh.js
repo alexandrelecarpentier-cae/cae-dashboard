@@ -34,7 +34,9 @@ function ctx(p = {}) {
   if (clientOk) f.m += ` and m.client_id in (select cl.id from clients cl where cl.nom = ${lit(p.client)})`;
   // f.mo : comme f.m, mais garde les contrats sans mission (CDI terrain) tant qu'on ne filtre pas sur une mission, une ville ou un client
   f.mo = (p.mission || villeOk || clientOk) ? f.m : ` and (m.id is null or (true ${f.m}))`;
-  const st = String(p.statut || '').split(',').filter((s) => STATUTS.includes(s));
+  // grades regroupés comme dans les indicateurs : RE = RE, RER, RERF, REF ; RDE = RDE, RDE+
+  const GROUPES = { RE: ['RE', 'RER', 'RERF', 'REF'], RDE: ['RDE', 'RDE+'] };
+  const st = [...new Set(String(p.statut || '').split(',').flatMap((s) => GROUPES[s] || [s]).filter((s) => STATUTS.includes(s)))];
   if (st.length) f.c += ` and c.statut in (${st.map(lit).join(',')})`;
   if (p.nature === 'cdi' || p.nature === 'cdd') f.c += ` and c.nature_contrat = ${lit(p.nature)}`;
   // filtre salarié : recherche sur « prénom nom » ou « nom prénom » (saisie libre, caractères spéciaux retirés)

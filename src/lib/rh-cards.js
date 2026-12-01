@@ -27,18 +27,19 @@ const TABS = {
     swile: { cards: [{ title: 'Commande Swile', dashcard: 355, card: 278, filters: ['date', 'tr', 'nom'] }] },
     check: { cards: [{ title: 'Check RH paie', dashcard: 644, card: 519, filters: ['date', 'code', 'client', 'nom'] }] },
     identite: {
-      cards: [{ title: 'Expiration identité', dashcard: 687, card: 553, filters: [] }],
+      cards: [{ title: 'Expiration identité', dashcard: 687, card: 553, filters: [], postFilters: ['nom'] }],
       note: "Liste les salariés qui sont planifiés sur une mission dans les 50 prochains jours et dont la date de validité du document renseigné dans le dossier est vide ou expire dans les 30 prochains jours.",
     },
   },
   export: {
     paie: {
       cards: [
-        { title: 'Export de paie', dashcard: 351, card: 290, filters: ['date'], postFilters: ['nom'] },
+        // la carte n'a que le filtre date : mission (colonne « Codes analytiques ») et salarié sont appliqués après coup
+        { title: 'Export de paie', dashcard: 351, card: 290, filters: ['date'], postFilters: ['nom', 'code:Codes analytiques'] },
         { title: 'Absences (export paie 2)', dashcard: 665, card: 540, filters: ['code', 'date', 'nom', 'client'] },
       ],
     },
-    dpae: { cards: [{ title: 'Export DPAE', dashcard: 502, card: 384, filters: ['date', 'code'] }] },
+    dpae: { cards: [{ title: 'Export DPAE', dashcard: 502, card: 384, filters: ['date', 'code'], postFilters: ['nom'] }] },
   },
 };
 
@@ -84,14 +85,19 @@ function dropExcludedClients(rows) {
   return rows.filter((r) => !(r && EXCLUDED_CLIENT_NAMES.includes(r['Clients → Nom'])));
 }
 
+// keys : 'nom' (tous les mots saisis doivent figurer dans la ligne, dans n'importe quel ordre : « dupont jean » trouve « Jean DUPONT »)
+// ou 'code:<colonne>' (contient, sur une colonne précise).
 function applyPostFilters(rows, url, keys) {
   if (!keys || !keys.length) return rows;
   let out = rows;
-  for (const key of keys) {
+  for (const spec of keys) {
+    const [key, col] = spec.split(':');
     const { value } = readFilterValue(url, key);
     if (value == null) continue;
     const needle = String(value).toLowerCase();
-    out = out.filter((r) => Object.values(r || {}).some((x) => x != null && String(x).toLowerCase().includes(needle)));
+    if (col) { out = out.filter((r) => r && r[col] != null && String(r[col]).toLowerCase().includes(needle)); continue; }
+    const tokens = needle.split(/\s+/).filter(Boolean);
+    out = out.filter((r) => { const txt = Object.values(r || {}).filter((x) => x != null).join(' ').toLowerCase(); return tokens.every((t) => txt.includes(t)); });
   }
   return out;
 }
@@ -107,7 +113,9 @@ async function handleRhCards(url, env, group) {
   try {
     const calls = [];
     for (const c of tab.cards) {
-      const { parameters, error } = buildParameters(url, c.filters);
+      // le filtre « nom » des cartes est une égalité exacte : on le remplace par une recherche partielle appliquée après coup
+      const cardFilters = c.filters.filter((k) => k !== 'nom');
+      const { parameters, error } = buildParameters(url, cardFilters);
       if (error) return jsonResponse({ error }, 400);
       calls.push(runDashcardQuery(env, c.dashcard, c.card, parameters));
     }
@@ -116,7 +124,8 @@ async function handleRhCards(url, env, group) {
     const silae = group === 'export' ? newSilaeContext() : null;
     const tables = tab.cards.map((c, i) => {
       // postFilters = filtres que la carte Metabase ignore : appliqués ici sur le texte des lignes.
-      const rows = applyPostFilters(dropExcludedClients(results[i]), url, c.postFilters);
+      const post = [...new Set([...(c.postFilters || []), ...(c.filters.includes('nom') ? ['nom'] : [])])];
+      const rows = applyPostFilters(dropExcludedClients(results[i]), url, post);
       return {
         title: c.title,
         filters: c.filters,
