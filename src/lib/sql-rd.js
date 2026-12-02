@@ -261,7 +261,16 @@ ORDER BY 1 DESC, 2;`;
 // (email, téléphone, adresse, coordonnées partagées avec le recruteur ou un
 // tiers, montant élevé, don hors heures ouvrées, donateur multiple...)
 // nécessite une vérification qualité avant validation définitive.
-function donMotifCase(dfAlias, donAlias, upActuelAlias, ucActuelAlias, rcTiersAlias, dtsAlias) {
+//
+// ibanAlias (optionnel, /qualite uniquement) : alias d'une jointure sur le
+// CTE des IBAN partagés (cf. ibanDoublonCtes dans sql-qualite.js). Quand il
+// est fourni, ajoute le contrôle "👯 Doublon iban" juste avant "Donateur
+// multiple". Les autres dashboards ne le passent pas : leur résultat est
+// inchangé.
+function donMotifCase(dfAlias, donAlias, upActuelAlias, ucActuelAlias, rcTiersAlias, dtsAlias, ibanAlias = null) {
+  const ibanWhen = ibanAlias
+    ? `WHEN ${ibanAlias}.donateur_id IS NOT NULL THEN '👯 Doublon iban'\n      `
+    : '';
   return `CASE
       WHEN ${donAlias}.email ILIKE '%test%' OR ${donAlias}.prenom ILIKE '%test%' OR ${donAlias}.nom ILIKE '%test%' THEN '🧪 Test'
       WHEN ${donAlias}.date_de_naissance > ${dfAlias}.created_at::date - INTERVAL '18 years' THEN '🚨 Donateur mineur'
@@ -279,7 +288,7 @@ function donMotifCase(dfAlias, donAlias, upActuelAlias, ucActuelAlias, rcTiersAl
       WHEN (${donAlias}.telephone_mobile ~ '(.)\\1{5,}' AND ${donAlias}.telephone_mobile !~ '^0[067]0{8}$') THEN '📱 Téléphone suspect'
       WHEN LENGTH(${donAlias}.adresse) < 6 THEN '🏠 Adresse trop courte'
       WHEN ${dfAlias}.old_cae_id IS NULL AND (EXTRACT(HOUR FROM ${dfAlias}.created_at) >= 20 OR EXTRACT(HOUR FROM ${dfAlias}.created_at) < 9 OR EXTRACT(DOW FROM ${dfAlias}.created_at) = 0) THEN '🌙 Don hors heures ouvrées'
-      WHEN ${dtsAlias}.nb_dons_total > 1 THEN '👥 Donateur multiple'
+      ${ibanWhen}WHEN ${dtsAlias}.nb_dons_total > 1 THEN '👥 Donateur multiple'
       ELSE '✅ Ok'
     END`;
 }

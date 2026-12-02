@@ -56,6 +56,8 @@ import { isPlanningPath, guardPlanning, isAnnePath, guardAnne, isPlanningDashPat
 import { buildDroitsAccesQuery, flattenDroits } from './lib/sql-droits-acces.js';
 import { handleRhSuivi, handleRhExport, handleRhValues } from './lib/rh-cards.js';
 import { handleRrh } from './lib/rrh-api.js';
+import { ajouterNomBanque } from './lib/banques.js';
+import { buildQualiteSectionQuery, buildFilterListsQuery as buildQualiteFilterListsQuery, QUALITE_SECTIONS, STATUTS_DON as QUALITE_STATUTS_DON, STATUTS_MISSION as QUALITE_STATUTS_MISSION } from './lib/sql-qualite.js';
 
 // Mode staging/prod (demande explicite, 9/2026) : un cookie posé côté
 // navigateur par le petit widget présent sur chaque page (cf. public/*.html)
@@ -113,6 +115,7 @@ export default {
       if (url.pathname === '/api/anne') return await handleAnne(url, env);
       if (url.pathname === '/api/planning') return await handlePlanning(url, env);
       if (url.pathname === '/api/direction') return await handleDirection(url, env);
+      if (url.pathname === '/api/qualite') return await handleQualite(url, env);
       if (url.pathname === '/api/direction-salaries') return await handleDirectionSalaries(env);
       if (url.pathname === '/api/direction-suivi') return await handleDirectionSuivi(url, env, ctx);
       if (url.pathname === '/api/re-mobilisation') return await handleReMobilisation(url, env);
@@ -1144,6 +1147,65 @@ async function handleDirection(url, env) {
       objectifMissions,
       clientList,
     });
+  } catch (e) {
+    return jsonResponse({ error: String(e.message || e) }, 502);
+  }
+}
+
+// ---------------------------------------------------------------
+// /api/qualite — dashboard Qualité (qualite.html), reprise du dashboard
+// Metabase 42. ?section=kpis|qualite|transmission|statuts|types|dons
+// (+ lists=1 pour les listes des filtres). Cf. sql-qualite.js.
+// ---------------------------------------------------------------
+async function handleQualite(url, env) {
+  const configError = requireConfig(env);
+  if (configError) return jsonResponse({ error: configError }, 500);
+  const q = url.searchParams;
+
+  const section = q.get('section') || 'kpis';
+  if (!QUALITE_SECTIONS.includes(section)) return jsonResponse({ error: 'section invalide' }, 400);
+
+  const p = {};
+  for (const key of ['date_from', 'date_to']) {
+    const v = q.get(key);
+    if (v) {
+      if (!RE_DATE.test(v)) return jsonResponse({ error: `${key} invalide (format attendu AAAA-MM-JJ)` }, 400);
+      p[key] = v;
+    }
+  }
+  for (const key of ['id_client', 'id_mission', 'rm_id', 're_id']) {
+    const v = q.get(key);
+    if (v) {
+      if (!RE_UUID.test(v)) return jsonResponse({ error: `${key} invalide` }, 400);
+      p[key] = v;
+    }
+  }
+  if (p.id_client && isExcludedClient(p.id_client)) return jsonResponse({ error: 'client non disponible' }, 400);
+  const statutMission = q.get('statut_mission');
+  if (statutMission) {
+    if (!QUALITE_STATUTS_MISSION.includes(statutMission)) return jsonResponse({ error: 'statut_mission invalide' }, 400);
+    p.statut_mission = statutMission;
+  }
+  const statutDon = q.get('statut_don');
+  if (statutDon) {
+    if (!QUALITE_STATUTS_DON.includes(statutDon)) return jsonResponse({ error: 'statut_don invalide' }, 400);
+    p.statut_don = statutDon;
+  }
+  const recruteur = q.get('recruteur');
+  if (recruteur) {
+    const r = sanitizeFreeText(recruteur.trim(), 60);
+    if (r.error) return jsonResponse({ error: 'recruteur invalide' }, 400);
+    if (r.value) p.recruteur = r.value.replace(/[%_\\]/g, '');
+  }
+
+  try {
+    const [rows, lists] = await Promise.all([
+      runQuery(env, buildQualiteSectionQuery(section, p)),
+      q.get('lists') === '1' ? runQuery(env, buildQualiteFilterListsQuery()) : Promise.resolve(null),
+    ]);
+    // Onglet Dons : nom de la banque à partir du code banque (cf. banques.js).
+    if (section === 'dons') ajouterNomBanque(rows);
+    return jsonResponse({ section, rows, lists });
   } catch (e) {
     return jsonResponse({ error: String(e.message || e) }, 502);
   }
