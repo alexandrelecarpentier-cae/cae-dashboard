@@ -44,7 +44,7 @@
     padding:8px 10px; font-size:13px; width:100%; height:34px; box-sizing:border-box; font-family:inherit; font-weight:600;
   }
   select.control{ font-family:inherit; }
-  .quick-tags{display:flex; flex-wrap:nowrap; gap:6px;}
+  .quick-tags{display:flex; flex-wrap:wrap; gap:6px;}
   .quick-tag{
     background:var(--surface-2); color:var(--text); border:1px solid var(--line);
     border-radius:var(--sharp); padding:0 10px; height:34px; box-sizing:border-box; display:flex; align-items:center;
@@ -104,10 +104,6 @@
   .tab{font-family:inherit; font-size:12px; font-weight:700; padding:8px 14px; cursor:pointer;
     border:1px solid var(--line); border-radius:var(--sharp); background:#fff; color:var(--muted);}
   .tab.active{border-color:var(--red); background:var(--red); color:#fff;}
-  .btn-export{font-family:inherit; font-size:12px; font-weight:700; padding:7px 14px; cursor:pointer;
-    border:1px solid var(--red); border-radius:var(--sharp); background:#fff; color:var(--red);}
-  .btn-export:hover{background:var(--red); color:#fff;}
-  .btn-export:disabled{opacity:.5; cursor:default;}
   .sal-bar{display:flex; align-items:center; gap:12px; margin-bottom:10px;}
   .sal-bar .count{font-size:12px; color:var(--muted);}
   .na-grid{display:grid; grid-template-columns:repeat(1,1fr); gap:8px;}
@@ -218,6 +214,9 @@
         <div class="filter-label">Période (date de collecte)</div>
         <div class="quick-tags" id="quickTags">
           <span class="quick-tag" data-key="today">Aujourd'hui</span>
+          <span class="quick-tag" data-key="yesterday">Hier</span>
+          <span class="quick-tag" data-key="week_current">Cette semaine</span>
+          <span class="quick-tag" data-key="week_previous">Semaine précédente</span>
           <span class="quick-tag" data-key="last7">7 derniers jours</span>
           <span class="quick-tag active" data-key="month_current">Mois en cours</span>
           <span class="quick-tag" data-key="month_previous">Mois précédent</span>
@@ -292,8 +291,13 @@
   };
   const quickTagsEl = document.getElementById('quickTags');
   const today = new Date(); today.setHours(0, 0, 0, 0);
+  const d = (offset) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
+  const lundi = (today.getDay() + 6) % 7; // jours écoulés depuis lundi
   const RANGES = {
     today: [today, today],
+    yesterday: [d(-1), d(-1)],
+    week_current: [d(-lundi), d(6 - lundi)],
+    week_previous: [d(-lundi - 7), d(-lundi - 1)],
     last7: [new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6), today],
     month_current: [new Date(today.getFullYear(), today.getMonth(), 1), new Date(today.getFullYear(), today.getMonth() + 1, 0)],
     month_previous: [new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 0)],
@@ -305,26 +309,26 @@
     quickTagsEl.querySelectorAll('.quick-tag').forEach((t) => t.classList.toggle('active', t.dataset.key === key));
   }
   setRange('month_current');
-  quickTagsEl.querySelectorAll('.quick-tag').forEach((t) => t.addEventListener('click', () => { setRange(t.dataset.key); markDirty(); }));
+  quickTagsEl.querySelectorAll('.quick-tag').forEach((t) => t.addEventListener('click', () => { setRange(t.dataset.key); refreshLists(); markDirty(); }));
   function onDates() {
     f.date_from = els.from.value; f.date_to = els.to.value;
     quickTagsEl.querySelectorAll('.quick-tag').forEach((t) => t.classList.remove('active'));
-    markDirty();
+    refreshLists(); markDirty();
   }
   els.from.addEventListener('change', onDates);
   els.to.addEventListener('change', onDates);
-  els.client.addEventListener('change', () => { f.id_client = els.client.value; f.id_mission = ''; fillMissions(); markDirty(); });
+  els.client.addEventListener('change', () => { f.id_client = els.client.value; refreshLists(); markDirty(); });
   els.mission.addEventListener('change', () => { f.id_mission = els.mission.value; markDirty(); });
-  els.statutMission.addEventListener('change', () => { f.statut_mission = els.statutMission.value; fillMissions(); markDirty(); });
-  els.rm.addEventListener('change', () => { f.rm_id = els.rm.value; markDirty(); });
-  els.re.addEventListener('change', () => { f.re_id = els.re.value; markDirty(); });
+  els.statutMission.addEventListener('change', () => { f.statut_mission = els.statutMission.value; refreshLists(); markDirty(); });
+  els.rm.addEventListener('change', () => { f.rm_id = els.rm.value; refreshLists(); markDirty(); });
+  els.re.addEventListener('change', () => { f.re_id = els.re.value; refreshLists(); markDirty(); });
   els.statutDon.addEventListener('change', () => { f.statut_don = els.statutDon.value; markDirty(); });
   els.recruteur.addEventListener('input', () => { f.recruteur = els.recruteur.value.trim(); markDirty(); });
   els.recruteur.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyFilters(); });
   document.getElementById('filtersReset').addEventListener('click', () => {
     Object.assign(f, { id_client: '', id_mission: '', statut_mission: '', rm_id: '', re_id: '', recruteur: '', statut_don: '' });
     els.client.value = ''; els.statutMission.value = ''; els.rm.value = ''; els.re.value = ''; els.recruteur.value = ''; els.statutDon.value = '';
-    fillMissions(); setRange('month_current'); markDirty();
+    setRange('month_current'); refreshLists(); markDirty();
   });
   document.getElementById('btnRefresh').addEventListener('click', () => reload());
 
@@ -344,20 +348,33 @@
     sel.innerHTML = `<option value="">${placeholder}</option>` + items.map((i) => `<option value="${esc(i.id)}">${esc(i.label)}</option>`).join('');
     sel.value = current || '';
   }
-  function fillLists() {
-    if (!lists) return;
-    const by = (k) => lists.filter((r) => r.kind === k);
-    fillSelect(els.client, by('client'), 'Toutes', f.id_client);
-    fillSelect(els.rm, by('rm'), 'Tous', f.rm_id);
-    fillSelect(els.re, by('re'), 'Tous', f.re_id);
-    fillMissions();
+  // Filtres liés : chaque liste (association, mission, RM, RE) ne propose que
+  // les valeurs ayant au moins une mission compatible avec les autres filtres
+  // (période = mission dont les dates chevauchent la période, statut, etc.).
+  // Une valeur choisie qui n'est plus compatible est remise à « Tous ».
+  function missionOk(m, sauf) {
+    if (f.date_to && m.date_debut && m.date_debut > f.date_to) return false;
+    if (f.date_from && m.date_fin && m.date_fin < f.date_from) return false;
+    if (sauf !== 'client' && f.id_client && m.extra !== f.id_client) return false;
+    if (f.statut_mission && m.extra2 !== f.statut_mission) return false;
+    if (sauf !== 'rm' && f.rm_id && m.rm_id !== f.rm_id) return false;
+    if (sauf !== 're' && f.re_id && m.re_id !== f.re_id) return false;
+    return true;
   }
-  function fillMissions() {
+  function refreshLists() {
     if (!lists) return;
-    const ms = lists.filter((r) => r.kind === 'mission'
-      && (!f.id_client || r.extra === f.id_client)
-      && (!f.statut_mission || r.extra2 === f.statut_mission))
-      .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+    const missions = lists.filter((r) => r.kind === 'mission');
+    const ids = (sauf, champ) => new Set(missions.filter((m) => missionOk(m, sauf)).map((m) => m[champ]));
+    const restreindre = (kind, sauf, champ, cle, sel, placeholder) => {
+      const ok = ids(sauf, champ);
+      const items = lists.filter((r) => r.kind === kind && ok.has(r.id));
+      if (f[cle] && !items.some((i) => i.id === f[cle])) f[cle] = '';
+      fillSelect(sel, items, placeholder, f[cle]);
+    };
+    restreindre('client', 'client', 'extra', 'id_client', els.client, 'Toutes');
+    restreindre('rm', 'rm', 'rm_id', 'rm_id', els.rm, 'Tous');
+    restreindre('re', 're', 're_id', 're_id', els.re, 'Tous');
+    const ms = missions.filter((m) => missionOk(m, null)).sort((a, b) => String(a.label).localeCompare(String(b.label)));
     if (f.id_mission && !ms.some((m) => m.id === f.id_mission)) f.id_mission = '';
     fillSelect(els.mission, ms, 'Toutes', f.id_mission);
   }
@@ -390,7 +407,7 @@
       const res = await fetch('/api/qualite?' + qs, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.message || data.error || 'Erreur inconnue');
-      if (data.lists && !lists) { lists = data.lists; fillLists(); }
+      if (data.lists && !lists) { lists = data.lists; refreshLists(); }
       cache[key] = data.rows || [];
       document.getElementById('errorBanner').classList.remove('show');
       document.getElementById('syncTime').textContent = new Date().toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -549,9 +566,9 @@
       + (rows.length >= LIST_LIMIT ? `<div class="warn">Liste limitée aux ${LIST_LIMIT} dons les plus récents : réduisez la période ou filtrez pour tout voir.</div>` : '')
       + card(`<div class="chips" id="chips">${chips.join('')}</div>
         <div class="toolbar"><input class="control" type="search" id="qSearch" placeholder="Rechercher (donateur, recruteur, banque, RUM…)" value="${esc(qualiteSearch)}">
-        <button class="btn-export" id="qExport" type="button">Exporter en CSV</button><span class="count">${shown.length} don(s)</span></div>`
+        <span class="count">${shown.length} don(s)</span></div>`
         + table(H, body, 'Aucun don en alerte pour ces filtres', 640)
-        + `<div class="note-small">👯 Doublon iban : l'IBAN du donateur est aussi celui d'au moins un autre donateur au nom ou prénom différent (lignes bancaires annulées ignorées). Un même donateur qui redonne n'est pas concerné (voir « Donateur multiple »).</div>`);
+        + `<div class="note-small">👯 Doublon iban : l'IBAN du donateur est aussi celui d'au moins un autre donateur au nom ou prénom différent (lignes bancaires annulées ignorées). Un même donateur qui redonne n'est pas concerné (voir « Donateur multiple »). Doublon iban et Donateur multiple ne portent que sur les dons nouveau / en attente / transmis.</div>`);
     pane.querySelectorAll('#chips .chip').forEach((c) => c.addEventListener('click', () => { qualiteAlerte = c.dataset.m; renderQualite(rows); }));
     pane.querySelectorAll('tr.expandable').forEach((tr) => tr.addEventListener('click', (e) => {
       if (e.target.closest('a')) return; // un clic sur un lien CozApp ne replie pas la ligne
@@ -561,11 +578,6 @@
     }));
     const search = pane.querySelector('#qSearch');
     search.addEventListener('input', () => { qualiteSearch = search.value; clearTimeout(search._t); search._t = setTimeout(() => { renderQualite(rows); const n = pane.querySelector('#qSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); });
-    pane.querySelector('#qExport').addEventListener('click', () => exportCsv('suivi-qualite', shown, [
-      ['created_at', 'Saisi le'], ['motif', 'Alerte'], ['autres_titulaires_iban', 'IBAN aussi utilisé par'], ['recruteur_coordonnees_utilisees', 'Coordonnées de'],
-      ['asso', 'Asso'], ['code_mission', 'Mission'], ['recruteur', 'Recruteur'], ['re_nom', 'RE'], ['rm_nom', 'RM'], ['donateur', 'Donateur'],
-      ['montant', 'Montant'], ['statut', 'Statut'], ['email', 'Email'], ['telephone_mobile', 'Tél. mobile'], ['telephone_fixe', 'Tél. fixe'],
-      ['adresse', 'Adresse'], ['nb_dons_total', 'Dons (même email)'], ['rum', 'RUM'], ['source', 'Source'], ['don_id', 'ID don']]));
   }
 
   // Transmission (question 386)
@@ -643,24 +655,10 @@
       + (rows.length >= LIST_LIMIT ? `<div class="warn">Liste limitée aux ${LIST_LIMIT} dons les plus récents : réduisez la période ou filtrez pour tout voir.</div>` : '')
       + card(`<div class="toolbar"><select class="control" id="dBanque" style="width:260px;"><option value="">Toutes les banques</option>${banqueOpts}</select>
         <input class="control" type="search" id="dSearch" placeholder="Rechercher (donateur, recruteur, RUM…)" value="${esc(donsSearch)}">
-        <button class="btn-export" id="dExport" type="button">Exporter en CSV</button><span class="count">${shown.length} don(s)</span></div>` + table(H, body, null, 640));
+        <span class="count">${shown.length} don(s)</span></div>` + table(H, body, null, 640));
     pane.querySelector('#dBanque').addEventListener('change', (e) => { donsBanque = e.target.value; renderDons(rows); });
     const search = pane.querySelector('#dSearch');
     search.addEventListener('input', () => { donsSearch = search.value; clearTimeout(search._t); search._t = setTimeout(() => { renderDons(rows); const n = pane.querySelector('#dSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); });
-    pane.querySelector('#dExport').addEventListener('click', () => exportCsv('liste-dons', shown, [
-      ['created_at', 'Saisi le'], ['lot_date', 'Date de collecte'], ['code_mission', 'Mission'], ['asso', 'Asso'], ['statut', 'Statut'], ['rum', 'RUM'],
-      ['montant', 'Montant'], ['type_de_don', 'Type'], ['recruteur', 'Recruteur'], ['donateur', 'Donateur'], ['banque', 'Banque'], ['code_banque', 'Code banque'], ['age', 'Âge'],
-      ['geolocalisation_ville', 'Ville (géoloc.)'], ['source', 'Source'], ['don_id', 'ID don']]));
-  }
-
-  function exportCsv(name, rows, cols) {
-    const cell = (v) => { const s = v == null ? '' : String(v); return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const lines = [cols.map((c) => cell(c[1])).join(';')].concat(rows.map((r) => cols.map((c) => cell(r[c[0]])).join(';')));
-    const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${name}_${applied.date_from || ''}_${applied.date_to || ''}.csv`;
-    document.body.appendChild(a); a.click(); a.remove();
   }
 
   show(currentTab);

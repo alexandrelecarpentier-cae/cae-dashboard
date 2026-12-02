@@ -63,6 +63,8 @@ function statutDonClause(p, alias = 'd') {
 // Les IBAN sont chiffrés en base (chiffrement déterministe : même IBAN = même
 // valeur chiffrée), on compare donc les valeurs chiffrées telles quelles.
 // Pas d'index sur iban : la recherche parcourt toute la table (~10-15 s).
+// Doublon iban et Donateur multiple ne portent que sur les dons nouveau /
+// en attente / transmis (le don alerté comme les autres dons comparés).
 function qualiteCtes(donsCte) {
   return `recruteur_contacts AS (
     SELECT u_c.email, u_c.telephone, u_c.utilisateur_id,
@@ -72,16 +74,17 @@ function qualiteCtes(donsCte) {
     WHERE EXISTS (SELECT 1 FROM donateurs don WHERE LOWER(don.email) = LOWER(u_c.email))
 ),
 donateur_stats AS (
-    SELECT email, COUNT(*) AS nb_dons_total
-    FROM donateurs
-    WHERE email IN (SELECT email FROM donateurs WHERE id IN (SELECT donateur_id FROM ${donsCte}))
-      AND email NOT ILIKE '%nomail%'
-    GROUP BY email
+    SELECT dn.email, COUNT(DISTINCT d.id) AS nb_dons_total
+    FROM donateurs dn
+    JOIN dons d ON d.donateur_id = dn.id AND d.statut IN ('nouveau','en_attente','transmis')
+    WHERE dn.email IN (SELECT email FROM donateurs WHERE id IN (SELECT donateur_id FROM ${donsCte} WHERE statut IN ('nouveau','en_attente','transmis')))
+      AND dn.email NOT ILIKE '%nomail%'
+    GROUP BY dn.email
 ),
 iban_don AS (
     SELECT DISTINCT ib.donateur_id, ib.iban
     FROM informations_bancaires ib
-    WHERE ib.donateur_id IN (SELECT donateur_id FROM ${donsCte})
+    WHERE ib.donateur_id IN (SELECT donateur_id FROM ${donsCte} WHERE statut IN ('nouveau','en_attente','transmis'))
       AND ib.iban IS NOT NULL AND ib.code_banque IS NOT NULL
       AND ib.annulation IS NOT TRUE
 ),
@@ -97,6 +100,7 @@ iban_pairs AS (
     JOIN donateurs d1 ON d1.id = i.donateur_id
     JOIN donateurs d2 ON d2.id = ib2.donateur_id
     WHERE (LOWER(TRIM(d2.nom)), LOWER(TRIM(d2.prenom))) <> (LOWER(TRIM(d1.nom)), LOWER(TRIM(d1.prenom)))
+      AND EXISTS (SELECT 1 FROM dons dx WHERE dx.donateur_id = ib2.donateur_id AND dx.statut IN ('nouveau','en_attente','transmis'))
 ),
 iban_doublon AS (
     SELECT p.donateur_id,
@@ -113,8 +117,8 @@ function qualiteJoins() {
   return `JOIN donateurs don ON don.id = df.donateur_id
   LEFT JOIN utilisateur_informations_personnelles u_p_actuel ON u_p_actuel.utilisateur_id = df.lot_utilisateur_id
   LEFT JOIN utilisateur_informations_contact u_c_actuel ON u_c_actuel.utilisateur_id = df.lot_utilisateur_id
-  LEFT JOIN donateur_stats dts ON dts.email = don.email
-  LEFT JOIN iban_doublon ibd ON ibd.donateur_id = don.id
+  LEFT JOIN donateur_stats dts ON dts.email = don.email AND df.statut IN ('nouveau','en_attente','transmis')
+  LEFT JOIN iban_doublon ibd ON ibd.donateur_id = don.id AND df.statut IN ('nouveau','en_attente','transmis')
   LEFT JOIN recruteur_contacts rc_tiers ON (
       (LOWER(don.email) = LOWER(rc_tiers.email) OR NULLIF(don.telephone_mobile,'') = rc_tiers.telephone)
       AND rc_tiers.utilisateur_id <> df.lot_utilisateur_id
@@ -224,7 +228,7 @@ function buildQualiteQuery(p) {
 ),
 ${qualiteCtes('dons_f')},
 -- Dons des autres titulaires du même IBAN (ligne dépliable de l'onglet
--- Suivi qualité), tous statuts, sans filtre de période.
+-- Suivi qualité), statuts nouveau / en attente / transmis, sans filtre de période.
 iban_autres_dons AS (
     SELECT p.donateur_id,
       JSON_AGG(JSON_BUILD_OBJECT(
@@ -235,7 +239,7 @@ iban_autres_dons AS (
       ) ORDER BY d.created_at DESC) AS autres_dons
     FROM iban_pairs p
     JOIN donateurs d2 ON d2.id = p.autre_id
-    JOIN dons d ON d.donateur_id = p.autre_id
+    JOIN dons d ON d.donateur_id = p.autre_id AND d.statut IN ('nouveau','en_attente','transmis')
     JOIN lots l ON l.id = d.lot_id
     JOIN missions m ON m.id = l.mission_id
     JOIN clients cl ON cl.id = m.client_id
@@ -364,19 +368,21 @@ LIMIT ${LIST_LIMIT};`;
 // Listes des filtres (associations, missions, RM, RE).
 // ---------------------------------------------------------------
 function buildFilterListsQuery() {
-  return `SELECT 'client' AS kind, c.id::text AS id, c.nom AS label, NULL AS extra, NULL AS extra2
+  return `SELECT 'client' AS kind, c.id::text AS id, c.nom AS label, NULL AS extra, NULL AS extra2,
+  NULL AS date_debut, NULL AS date_fin, NULL AS rm_id, NULL AS re_id
 FROM clients c
 WHERE EXISTS (SELECT 1 FROM missions m WHERE m.client_id = c.id ${excludeClientsClause('m')})
 UNION ALL
-SELECT 'mission', m.id::text, m.code_mission, m.client_id::text, m.statut_mission
+SELECT 'mission', m.id::text, m.code_mission, m.client_id::text, m.statut_mission,
+  m.date_debut::date::text, m.date_fin::date::text, m.responsable_mission_id::text, m.responsable_equipe_id::text
 FROM missions m
 WHERE m.code_mission IS NOT NULL ${excludeClientsClause('m')}
 UNION ALL
-SELECT DISTINCT 'rm', u.utilisateur_id::text, INITCAP(LOWER(u.prenom)) || ' ' || UPPER(u.nom), NULL, NULL
+SELECT DISTINCT 'rm', u.utilisateur_id::text, INITCAP(LOWER(u.prenom)) || ' ' || UPPER(u.nom), NULL, NULL, NULL, NULL, NULL, NULL
 FROM missions m JOIN utilisateur_informations_personnelles u ON u.utilisateur_id = m.responsable_mission_id
 WHERE 1=1 ${excludeClientsClause('m')}
 UNION ALL
-SELECT DISTINCT 're', u.utilisateur_id::text, INITCAP(LOWER(u.prenom)) || ' ' || UPPER(u.nom), NULL, NULL
+SELECT DISTINCT 're', u.utilisateur_id::text, INITCAP(LOWER(u.prenom)) || ' ' || UPPER(u.nom), NULL, NULL, NULL, NULL, NULL, NULL
 FROM missions m JOIN utilisateur_informations_personnelles u ON u.utilisateur_id = m.responsable_equipe_id
 WHERE 1=1 ${excludeClientsClause('m')}
 ORDER BY 1, 3;`;
