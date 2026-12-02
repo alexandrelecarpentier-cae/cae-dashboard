@@ -144,6 +144,22 @@
   .legend{display:flex; gap:12px; flex-wrap:wrap; font-size:11px; color:var(--muted); margin:6px 0 4px;}
   .legend span{display:inline-flex; align-items:center; gap:5px;}
   .legend i{width:10px; height:10px; display:inline-block;}
+  .btn-apply{font-family:inherit; font-size:12px; font-weight:800; padding:0 14px; height:34px; cursor:pointer; text-transform:uppercase; letter-spacing:.03em;
+    border:1px solid var(--line); border-radius:var(--sharp); background:#fff; color:var(--muted); flex:0 0 auto;}
+  .btn-apply.dirty{border-color:var(--red); background:var(--red); color:#fff;}
+  th.sortable{cursor:pointer; user-select:none;}
+  th.sortable:hover{color:var(--text);}
+  th.sorted{color:var(--red);}
+  tr.expandable{cursor:pointer;}
+  tr.expandable:hover td{background:#FFF6F7;}
+  tr.expandable td.motif::before{content:'▸ '; color:var(--red);}
+  tr.expandable.open td.motif::before{content:'▾ ';}
+  tr.sub td{background:var(--surface-2); padding:10px 10px 12px 28px;}
+  .sub-table{width:auto; font-size:12px; border:1px solid var(--line); background:#fff;}
+  .sub-table th{position:static; font-size:9.5px;}
+  .sub-table td{padding:6px 10px;}
+  a.cozapp{color:var(--red); font-weight:700; text-decoration:none; white-space:nowrap;}
+  a.cozapp:hover{text-decoration:underline;}
   .note-small{font-size:11px; color:var(--muted); margin-top:8px; line-height:1.5;}
 </style>
 </head>
@@ -193,7 +209,7 @@
     <button class="tab" data-tab="salaries" type="button">Par salarié</button>
     <button class="tab" data-tab="transmission" type="button">Transmission</button>
     <button class="tab" data-tab="statuts" type="button">Statut des dons</button>
-    <button class="tab" data-tab="types" type="button">Rue / site privé</button>
+    <button class="tab" data-tab="types" type="button">Facturation</button>
     <button class="tab" data-tab="dons" type="button">Liste des dons</button>
   </div>
   <div class="filters">
@@ -229,6 +245,7 @@
           <option value="">Tous</option><option value="nouveau">Nouveau</option><option value="en_attente">En attente</option>
           <option value="transmis">Transmis</option><option value="incomplet">Incomplet</option><option value="annule">Annulé</option>
         </select></div>
+      <button class="btn-apply" id="filtersApply" type="button">Appliquer les filtres</button>
       <button class="btn-reset" id="filtersReset" type="button">Réinitialiser</button>
     </div>
   </div>
@@ -288,31 +305,39 @@
     quickTagsEl.querySelectorAll('.quick-tag').forEach((t) => t.classList.toggle('active', t.dataset.key === key));
   }
   setRange('month_current');
-  quickTagsEl.querySelectorAll('.quick-tag').forEach((t) => t.addEventListener('click', () => { setRange(t.dataset.key); reload(); }));
+  quickTagsEl.querySelectorAll('.quick-tag').forEach((t) => t.addEventListener('click', () => { setRange(t.dataset.key); markDirty(); }));
   function onDates() {
     f.date_from = els.from.value; f.date_to = els.to.value;
     quickTagsEl.querySelectorAll('.quick-tag').forEach((t) => t.classList.remove('active'));
-    reload();
+    markDirty();
   }
   els.from.addEventListener('change', onDates);
   els.to.addEventListener('change', onDates);
-  els.client.addEventListener('change', () => { f.id_client = els.client.value; f.id_mission = ''; fillMissions(); reload(); });
-  els.mission.addEventListener('change', () => { f.id_mission = els.mission.value; reload(); });
-  els.statutMission.addEventListener('change', () => { f.statut_mission = els.statutMission.value; fillMissions(); reload(); });
-  els.rm.addEventListener('change', () => { f.rm_id = els.rm.value; reload(); });
-  els.re.addEventListener('change', () => { f.re_id = els.re.value; reload(); });
-  els.statutDon.addEventListener('change', () => { f.statut_don = els.statutDon.value; reload(); });
-  let recTimer = null;
-  els.recruteur.addEventListener('input', () => {
-    clearTimeout(recTimer);
-    recTimer = setTimeout(() => { const v = els.recruteur.value.trim(); if (v === f.recruteur) return; f.recruteur = v; reload(); }, 600);
-  });
+  els.client.addEventListener('change', () => { f.id_client = els.client.value; f.id_mission = ''; fillMissions(); markDirty(); });
+  els.mission.addEventListener('change', () => { f.id_mission = els.mission.value; markDirty(); });
+  els.statutMission.addEventListener('change', () => { f.statut_mission = els.statutMission.value; fillMissions(); markDirty(); });
+  els.rm.addEventListener('change', () => { f.rm_id = els.rm.value; markDirty(); });
+  els.re.addEventListener('change', () => { f.re_id = els.re.value; markDirty(); });
+  els.statutDon.addEventListener('change', () => { f.statut_don = els.statutDon.value; markDirty(); });
+  els.recruteur.addEventListener('input', () => { f.recruteur = els.recruteur.value.trim(); markDirty(); });
+  els.recruteur.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyFilters(); });
   document.getElementById('filtersReset').addEventListener('click', () => {
     Object.assign(f, { id_client: '', id_mission: '', statut_mission: '', rm_id: '', re_id: '', recruteur: '', statut_don: '' });
     els.client.value = ''; els.statutMission.value = ''; els.rm.value = ''; els.re.value = ''; els.recruteur.value = ''; els.statutDon.value = '';
-    fillMissions(); setRange('month_current'); reload();
+    fillMissions(); setRange('month_current'); markDirty();
   });
   document.getElementById('btnRefresh').addEventListener('click', () => reload());
+
+  // Les filtres ne déclenchent plus de requête : on modifie `f` (brouillon),
+  // et seul « Appliquer les filtres » copie `f` dans `applied`, qui sert aux
+  // appels /api/qualite. Évite de relancer la recherche des doublons d'IBAN
+  // (10-20 s) à chaque clic.
+  let applied = { ...f };
+  const applyBtn = document.getElementById('filtersApply');
+  function isDirty() { return JSON.stringify(f) !== JSON.stringify(applied); }
+  function markDirty() { applyBtn.classList.toggle('dirty', isDirty()); }
+  function applyFilters() { applied = { ...f }; markDirty(); reload(); }
+  applyBtn.addEventListener('click', applyFilters);
 
   let lists = null;
   function fillSelect(sel, items, placeholder, current) {
@@ -343,7 +368,7 @@
   let reqSeq = 0;
   function filterQuery() {
     const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(f)) if (v) p.set(k, v);
+    for (const [k, v] of Object.entries(applied)) if (v) p.set(k, v);
     return p.toString();
   }
   function reload() { for (const k of Object.keys(cache)) delete cache[k]; show(currentTab); }
@@ -425,25 +450,76 @@
       `</div>`;
   }
 
-  // Par salarié (question 561)
+  // Par salarié (question 561) — tri sur chaque colonne (clic sur l'en-tête,
+  // second clic = ordre inverse).
+  const SAL_COLS = [
+    { k: 'salarie', l: 'Salarié', t: 'text', f: (r) => esc(r.salarie) },
+    { k: 'bs_rue', l: 'BS rue', f: (r) => fmtNum(r.bs_rue) },
+    { k: 'bs_reel', l: 'BS réel', f: (r) => fmtNum(r.bs_reel) },
+    { k: 'heures_rue', l: 'H rue', f: (r) => fmtNum(r.heures_rue, 1) },
+    { k: 'heures_rem', l: 'H rém', f: (r) => fmtNum(r.heures_rem, 1) },
+    { k: 'taux_reel', l: 'Taux réel', f: (r) => fmtNum(r.taux_reel, 3) },
+    { k: 'taux_transfo', l: 'Transfo', f: (r) => (r.taux_transfo == null ? '—' : fmtNum(Number(r.taux_transfo) * 100, 0) + ' %') },
+    { k: 'don_moyen', l: 'Don moyen', f: (r) => fmtEuro(r.don_moyen) },
+    { k: 'age_median', l: 'Âge méd.', f: (r) => fmtNum(r.age_median, 1) },
+    { k: 'pct_moins_25', l: '% −25', f: (r) => fmtPct(r.pct_moins_25) },
+    { k: 'bs_incomplets', l: 'Incompl.', f: (r) => fmtNum(r.bs_incomplets) },
+    { k: 'bs_annules', l: 'Annulés', f: (r) => fmtNum(r.bs_annules) },
+    { k: 'dons_suspects_valides', l: 'Suspects', f: (r) => `<b>${fmtNum(r.dons_suspects_valides)}</b>` },
+    { k: 'dons_suspects', l: 'Susp. nouv./att.', f: (r) => fmtNum(r.dons_suspects) },
+    { k: 'suspects_annules', l: 'Susp. annulés', f: (r) => fmtNum(r.suspects_annules) },
+    { k: 'doublons_iban', l: 'Doublons IBAN', f: (r) => fmtNum(r.doublons_iban) },
+  ];
+  let salSort = { k: 'salarie', dir: 1 };
   function renderSalaries(rows) {
-    const rs = rows.filter((r) => Number(r.is_total) !== 1);
-    const H = [{ l: 'Salarié' }, { l: 'BS rue', num: 1 }, { l: 'BS réel', num: 1 }, { l: 'H rue', num: 1 }, { l: 'H rém', num: 1 },
-      { l: 'Taux réel', num: 1 }, { l: 'Transfo', num: 1 }, { l: 'Don moyen', num: 1 }, { l: 'Âge méd.', num: 1 }, { l: '% −25', num: 1 },
-      { l: 'Incompl.', num: 1 }, { l: 'Annulés', num: 1 }, { l: 'Suspects', num: 1 }, { l: 'Susp. nouv./att.', num: 1 },
-      { l: 'Susp. annulés', num: 1 }, { l: 'Doublons IBAN', num: 1 }];
-    const body = rs.map((r) => `<tr><td>${esc(r.salarie)}</td><td class="num">${fmtNum(r.bs_rue)}</td><td class="num">${fmtNum(r.bs_reel)}</td>
-      <td class="num">${fmtNum(r.heures_rue, 1)}</td><td class="num">${fmtNum(r.heures_rem, 1)}</td><td class="num">${fmtNum(r.taux_reel, 3)}</td>
-      <td class="num">${r.taux_transfo == null ? '—' : fmtNum(Number(r.taux_transfo) * 100, 0) + ' %'}</td><td class="num">${fmtEuro(r.don_moyen)}</td>
-      <td class="num">${fmtNum(r.age_median, 1)}</td><td class="num">${fmtPct(r.pct_moins_25)}</td><td class="num">${fmtNum(r.bs_incomplets)}</td>
-      <td class="num">${fmtNum(r.bs_annules)}</td><td class="num"><b>${fmtNum(r.dons_suspects_valides)}</b></td><td class="num">${fmtNum(r.dons_suspects)}</td>
-      <td class="num">${fmtNum(r.suspects_annules)}</td><td class="num">${fmtNum(r.doublons_iban)}</td></tr>`);
-    pane.innerHTML = label('Indicateurs par salarié', `${rs.length} salariés ayant au moins une journée sur la période`) + card(table(H, body, null, 680));
+    const col = SAL_COLS.find((c) => c.k === salSort.k);
+    const rs = rows.filter((r) => Number(r.is_total) !== 1).slice().sort((x, y) => {
+      const a = x[salSort.k], b = y[salSort.k];
+      if (a == null && b == null) return 0;
+      if (a == null) return 1;            // valeurs vides toujours en bas
+      if (b == null) return -1;
+      const c = col.t === 'text' ? String(a).localeCompare(String(b), 'fr') : Number(a) - Number(b);
+      return c * salSort.dir;
+    });
+    const th = SAL_COLS.map((c) => `<th class="sortable ${c.t === 'text' ? '' : 'num'} ${c.k === salSort.k ? 'sorted' : ''}" data-k="${c.k}">${esc(c.l)}${c.k === salSort.k ? (salSort.dir === 1 ? ' ▲' : ' ▼') : ''}</th>`).join('');
+    const body = rs.length
+      ? rs.map((r) => `<tr>${SAL_COLS.map((c) => `<td class="${c.t === 'text' ? '' : 'num'}">${c.f(r)}</td>`).join('')}</tr>`).join('')
+      : `<tr><td colspan="${SAL_COLS.length}" style="text-align:center;color:var(--muted);">Aucune donnée pour ces filtres</td></tr>`;
+    pane.innerHTML = label('Indicateurs par salarié', `${rs.length} salariés ayant au moins une journée sur la période — cliquer sur un en-tête pour trier`)
+      + card(`<div class="table-scroll" style="max-height:680px;"><div class="table-wrap"><table><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div></div>`);
+    pane.querySelectorAll('th.sortable').forEach((h) => h.addEventListener('click', () => {
+      const k = h.dataset.k;
+      const isText = SAL_COLS.find((c) => c.k === k).t === 'text';
+      salSort = salSort.k === k ? { k, dir: -salSort.dir } : { k, dir: isText ? 1 : -1 };
+      renderSalaries(rows);
+    }));
   }
 
   // Suivi qualité (question 565)
   let qualiteAlerte = '';
   let qualiteSearch = '';
+  const openDons = new Set();
+  // Fiche d'un don dans le back-office CozApp (même format que les liens
+  // /admin/lots/<id> et /admin/salaries/<id> déjà utilisés dans le projet).
+  const COZAPP_DON_URL = 'https://app.causeaeffet.fr/admin/dons/';
+  function cozappLink(id) { return id ? `<a class="cozapp" href="${COZAPP_DON_URL}${encodeURIComponent(id)}" target="_blank" rel="noopener">Ouvrir ↗</a>` : ''; }
+  function autresDons(r) {
+    let v = r.autres_dons_iban;
+    if (!v) return [];
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { return []; } }
+    return Array.isArray(v) ? v : [];
+  }
+  // Sous-ligne : les dons des autres titulaires du même IBAN (tous statuts,
+  // toutes périodes), avec un lien vers chaque don dans CozApp.
+  function sousLigneDoublons(r, autres) {
+    const rowsHtml = autres.map((o) => `<tr><td>${fmtDateTime(o.created_at)}</td><td>${esc(o.donateur)}</td><td>${esc(o.asso)}</td>
+      <td>${esc(o.code_mission)}</td><td>${esc(o.recruteur)}</td><td class="num">${fmtEuro(o.montant)}</td>
+      <td>${esc(STATUT_DON_LABELS[o.statut] || o.statut)}</td><td>${esc(o.rum)}</td><td>${cozappLink(o.don_id)}</td></tr>`).join('');
+    return `<tr class="sub"><td colspan="19">
+      <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Autres dons avec le même IBAN (${autres.length}) — titulaires : ${esc(r.autres_titulaires_iban || '—')}</div>
+      <table class="sub-table"><thead><tr><th>Saisi le</th><th>Donateur</th><th>Asso</th><th>Mission</th><th>Recruteur</th><th class="num">Montant</th><th>Statut</th><th>RUM</th><th>CozApp</th></tr></thead>
+      <tbody>${rowsHtml}</tbody></table></td></tr>`;
+  }
   function renderQualite(rows) {
     const counts = {};
     rows.forEach((r) => { counts[r.motif] = (counts[r.motif] || 0) + 1; });
@@ -454,17 +530,20 @@
       && (!s || [r.donateur, r.recruteur, r.asso, r.code_mission, r.email, r.rum].some((v) => String(v || '').toLowerCase().includes(s))));
     const H = [{ l: 'Saisi le' }, { l: 'Alerte' }, { l: 'Détail' }, { l: 'Asso' }, { l: 'Mission' }, { l: 'Recruteur' }, { l: 'RE' }, { l: 'RM' },
       { l: 'Donateur' }, { l: 'Montant', num: 1 }, { l: 'Statut' }, { l: 'Email' }, { l: 'Tél. mobile' }, { l: 'Tél. fixe' }, { l: 'Adresse' },
-      { l: 'Dons (même email)', num: 1 }, { l: 'RUM' }, { l: 'Source' }];
+      { l: 'Dons (même email)', num: 1 }, { l: 'RUM' }, { l: 'Source' }, { l: 'CozApp' }];
     const body = shown.map((r) => {
       let detail = '';
       if (r.motif === '👯 Doublon iban') detail = `IBAN aussi utilisé par : ${esc(r.autres_titulaires_iban)}`;
       else if (r.recruteur_coordonnees_utilisees) detail = `Coordonnées de ${esc(r.recruteur_coordonnees_utilisees)}`;
       else if (r.autres_titulaires_iban) detail = `IBAN aussi utilisé par : ${esc(r.autres_titulaires_iban)}`;
-      return `<tr><td>${fmtDateTime(r.created_at)}</td><td class="motif ${r.motif === '👯 Doublon iban' ? 'iban' : ''}">${esc(r.motif)}</td>
+      const autres = autresDons(r);
+      const isOpen = autres.length && openDons.has(r.don_id);
+      const tr = `<tr class="${autres.length ? 'expandable' : ''} ${isOpen ? 'open' : ''}" data-don="${esc(r.don_id)}"><td>${fmtDateTime(r.created_at)}</td><td class="motif ${r.motif === '👯 Doublon iban' ? 'iban' : ''}">${esc(r.motif)}</td>
         <td class="wrap">${detail}</td><td>${esc(r.asso)}</td><td>${esc(r.code_mission)}</td><td>${esc(r.recruteur)}</td><td>${esc(r.re_nom)}</td><td>${esc(r.rm_nom)}</td>
         <td>${esc(r.donateur)}</td><td class="num">${fmtEuro(r.montant)}</td><td>${esc(STATUT_DON_LABELS[r.statut] || r.statut)}</td>
         <td>${esc(r.email)}</td><td>${esc(r.telephone_mobile)}</td><td>${esc(r.telephone_fixe)}</td><td class="wrap">${esc(r.adresse)}</td>
-        <td class="num">${fmtNum(r.nb_dons_total)}</td><td>${esc(r.rum)}</td><td>${esc(r.source)}</td></tr>`;
+        <td class="num">${fmtNum(r.nb_dons_total)}</td><td>${esc(r.rum)}</td><td>${esc(r.source)}</td><td>${cozappLink(r.don_id)}</td></tr>`;
+      return isOpen ? tr + sousLigneDoublons(r, autres) : tr;
     });
     pane.innerHTML = label('Suivi qualité', 'Dons nouveau / en attente / transmis (ou le statut choisi) avec au moins une alerte — la première alerte qui s\'applique est affichée')
       + (rows.length >= LIST_LIMIT ? `<div class="warn">Liste limitée aux ${LIST_LIMIT} dons les plus récents : réduisez la période ou filtrez pour tout voir.</div>` : '')
@@ -474,6 +553,12 @@
         + table(H, body, 'Aucun don en alerte pour ces filtres', 640)
         + `<div class="note-small">👯 Doublon iban : l'IBAN du donateur est aussi celui d'au moins un autre donateur au nom ou prénom différent (lignes bancaires annulées ignorées). Un même donateur qui redonne n'est pas concerné (voir « Donateur multiple »).</div>`);
     pane.querySelectorAll('#chips .chip').forEach((c) => c.addEventListener('click', () => { qualiteAlerte = c.dataset.m; renderQualite(rows); }));
+    pane.querySelectorAll('tr.expandable').forEach((tr) => tr.addEventListener('click', (e) => {
+      if (e.target.closest('a')) return; // un clic sur un lien CozApp ne replie pas la ligne
+      const id = tr.dataset.don;
+      if (openDons.has(id)) openDons.delete(id); else openDons.add(id);
+      renderQualite(rows);
+    }));
     const search = pane.querySelector('#qSearch');
     search.addEventListener('input', () => { qualiteSearch = search.value; clearTimeout(search._t); search._t = setTimeout(() => { renderQualite(rows); const n = pane.querySelector('#qSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); });
     pane.querySelector('#qExport').addEventListener('click', () => exportCsv('suivi-qualite', shown, [
@@ -525,21 +610,29 @@
       + card(table(H, body));
   }
 
-  // Rue / site privé (question 356)
+  // Facturation (question 356 : dons valides rue / site privé)
   function renderTypes(rows) {
     const tot = rows.reduce((a, r) => { a.t += Number(r.total); a.r += Number(r.rue); a.s += Number(r.site_prive); a.o += Number(r.autre); return a; }, { t: 0, r: 0, s: 0, o: 0 });
     const H = [{ l: 'Association' }, { l: 'Mission' }, { l: 'Dons valides', num: 1 }, { l: 'Rue', num: 1 }, { l: 'Site privé', num: 1 }, { l: 'Non renseigné', num: 1 }];
     const body = rows.map((r) => `<tr><td>${esc(r.asso)}</td><td>${esc(r.code_mission)}</td><td class="num"><b>${fmtNum(r.total)}</b></td>
       <td class="num">${fmtNum(r.rue)}</td><td class="num">${fmtNum(r.site_prive)}</td><td class="num">${fmtNum(r.autre)}</td></tr>`);
     pane.innerHTML = `<div class="kpi-scroll">${kpi(fmtNum(tot.t), 'Dons valides')}${kpi(fmtNum(tot.r), 'Rue')}${kpi(fmtNum(tot.s), 'Site privé')}${tot.o ? kpi(fmtNum(tot.o), 'Non renseigné') : ''}</div>`
-      + label('Nombre de dons par type', 'Dons valides (nouveau, en attente, transmis), par mission') + card(table(H, body));
+      + label('Facturation', 'Dons valides (nouveau, en attente, transmis) par mission, rue / site privé') + card(table(H, body));
   }
 
   // Liste des dons (question 405)
   let donsSearch = '';
+  let donsBanque = '';
   function renderDons(rows) {
     const s = donsSearch.toLowerCase();
-    const shown = rows.filter((r) => !s || [r.donateur, r.recruteur, r.asso, r.code_mission, r.rum, r.geolocalisation_ville, r.banque, r.code_banque].some((v) => String(v || '').toLowerCase().includes(s)));
+    // Filtre Banque : appliqué dans la page sur la liste déjà chargée (pas de
+    // nouvelle requête). Options = banques présentes dans la liste.
+    const banques = {};
+    rows.forEach((r) => { const b = r.banque || '(non renseignée)'; banques[b] = (banques[b] || 0) + 1; });
+    if (donsBanque && !banques[donsBanque]) donsBanque = '';
+    const banqueOpts = Object.keys(banques).sort((x, y) => banques[y] - banques[x] || x.localeCompare(y, 'fr'))
+      .map((b) => `<option value="${esc(b)}" ${b === donsBanque ? 'selected' : ''}>${esc(b)} (${banques[b]})</option>`).join('');
+    const shown = rows.filter((r) => (!donsBanque || (r.banque || '(non renseignée)') === donsBanque)) .filter((r) => !s || [r.donateur, r.recruteur, r.asso, r.code_mission, r.rum, r.geolocalisation_ville, r.banque, r.code_banque].some((v) => String(v || '').toLowerCase().includes(s)));
     const H = [{ l: 'Saisi le' }, { l: 'Mission' }, { l: 'Asso' }, { l: 'Statut' }, { l: 'RUM' }, { l: 'Montant', num: 1 }, { l: 'Type' },
       { l: 'Recruteur' }, { l: 'Donateur' }, { l: 'Banque' }, { l: 'Âge', num: 1 }, { l: 'Ville (géoloc.)' }, { l: 'Source' }];
     const body = shown.map((r) => `<tr><td>${fmtDateTime(r.created_at)}</td><td>${esc(r.code_mission)}</td><td>${esc(r.asso)}</td>
@@ -548,8 +641,10 @@
       <td>${esc(r.recruteur)}</td><td>${esc(r.donateur)}</td><td title="${esc(r.code_banque ? 'Code banque ' + r.code_banque : '')}">${esc(r.banque || '—')}</td><td class="num">${fmtNum(r.age)}</td><td>${esc(r.geolocalisation_ville)}</td><td>${esc(r.source)}</td></tr>`);
     pane.innerHTML = label('Liste des dons', 'Tous statuts (ou le statut choisi), du plus récent au plus ancien')
       + (rows.length >= LIST_LIMIT ? `<div class="warn">Liste limitée aux ${LIST_LIMIT} dons les plus récents : réduisez la période ou filtrez pour tout voir.</div>` : '')
-      + card(`<div class="toolbar"><input class="control" type="search" id="dSearch" placeholder="Rechercher (donateur, recruteur, RUM…)" value="${esc(donsSearch)}">
+      + card(`<div class="toolbar"><select class="control" id="dBanque" style="width:260px;"><option value="">Toutes les banques</option>${banqueOpts}</select>
+        <input class="control" type="search" id="dSearch" placeholder="Rechercher (donateur, recruteur, RUM…)" value="${esc(donsSearch)}">
         <button class="btn-export" id="dExport" type="button">Exporter en CSV</button><span class="count">${shown.length} don(s)</span></div>` + table(H, body, null, 640));
+    pane.querySelector('#dBanque').addEventListener('change', (e) => { donsBanque = e.target.value; renderDons(rows); });
     const search = pane.querySelector('#dSearch');
     search.addEventListener('input', () => { donsSearch = search.value; clearTimeout(search._t); search._t = setTimeout(() => { renderDons(rows); const n = pane.querySelector('#dSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); });
     pane.querySelector('#dExport').addEventListener('click', () => exportCsv('liste-dons', shown, [
@@ -564,7 +659,7 @@
     const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `${name}_${f.date_from || ''}_${f.date_to || ''}.csv`;
+    a.download = `${name}_${applied.date_from || ''}_${applied.date_to || ''}.csv`;
     document.body.appendChild(a); a.click(); a.remove();
   }
 

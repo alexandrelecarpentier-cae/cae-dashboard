@@ -85,17 +85,26 @@ iban_don AS (
       AND ib.iban IS NOT NULL AND ib.code_banque IS NOT NULL
       AND ib.annulation IS NOT TRUE
 ),
-iban_doublon AS (
-    SELECT i.donateur_id,
-      COUNT(DISTINCT LOWER(TRIM(d2.nom)) || '|' || LOWER(TRIM(d2.prenom))) AS nb_autres_titulaires,
-      STRING_AGG(DISTINCT INITCAP(LOWER(TRIM(d2.prenom))) || ' ' || UPPER(TRIM(d2.nom)), ', ') AS autres_titulaires
+-- Paires (donateur du périmètre, autre donateur au même IBAN et au nom ou
+-- prénom différent). Référencée deux fois dans /qualite (iban_doublon et
+-- iban_autres_dons) : Postgres la matérialise, la table des IBAN n'est
+-- parcourue qu'une fois.
+iban_pairs AS (
+    SELECT DISTINCT i.donateur_id, ib2.donateur_id AS autre_id
     FROM iban_don i
     JOIN informations_bancaires ib2 ON ib2.iban = i.iban AND ib2.donateur_id <> i.donateur_id
       AND ib2.annulation IS NOT TRUE
     JOIN donateurs d1 ON d1.id = i.donateur_id
     JOIN donateurs d2 ON d2.id = ib2.donateur_id
     WHERE (LOWER(TRIM(d2.nom)), LOWER(TRIM(d2.prenom))) <> (LOWER(TRIM(d1.nom)), LOWER(TRIM(d1.prenom)))
-    GROUP BY i.donateur_id
+),
+iban_doublon AS (
+    SELECT p.donateur_id,
+      COUNT(DISTINCT LOWER(TRIM(d2.nom)) || '|' || LOWER(TRIM(d2.prenom))) AS nb_autres_titulaires,
+      STRING_AGG(DISTINCT INITCAP(LOWER(TRIM(d2.prenom))) || ' ' || UPPER(TRIM(d2.nom)), ', ') AS autres_titulaires
+    FROM iban_pairs p
+    JOIN donateurs d2 ON d2.id = p.autre_id
+    GROUP BY p.donateur_id
 )`;
 }
 
@@ -214,9 +223,29 @@ function buildQualiteQuery(p) {
       AND d.statut IN ${statuts}
 ),
 ${qualiteCtes('dons_f')},
+-- Dons des autres titulaires du même IBAN (ligne dépliable de l'onglet
+-- Suivi qualité), tous statuts, sans filtre de période.
+iban_autres_dons AS (
+    SELECT p.donateur_id,
+      JSON_AGG(JSON_BUILD_OBJECT(
+        'don_id', d.id, 'created_at', d.created_at, 'statut', d.statut, 'montant', d.montant, 'rum', d.rum,
+        'donateur', INITCAP(LOWER(d2.prenom)) || ' ' || UPPER(d2.nom),
+        'asso', cl.nom, 'code_mission', m.code_mission,
+        'recruteur', INITCAP(LOWER(uip.prenom)) || ' ' || UPPER(uip.nom)
+      ) ORDER BY d.created_at DESC) AS autres_dons
+    FROM iban_pairs p
+    JOIN donateurs d2 ON d2.id = p.autre_id
+    JOIN dons d ON d.donateur_id = p.autre_id
+    JOIN lots l ON l.id = d.lot_id
+    JOIN missions m ON m.id = l.mission_id
+    JOIN clients cl ON cl.id = m.client_id
+    LEFT JOIN utilisateur_informations_personnelles uip ON uip.utilisateur_id = l.utilisateur_id
+    GROUP BY p.donateur_id
+),
 q AS (
     SELECT
       cl.nom AS asso,
+      iad.autres_dons AS autres_dons_iban,
       df.code_mission,
       CASE WHEN df.old_cae_id IS NULL THEN 'CozApp' ELSE 'BO' END AS source,
       INITCAP(LOWER(don.prenom)) || ' ' || UPPER(don.nom) AS donateur,
@@ -235,6 +264,7 @@ q AS (
     FROM dons_f df
     ${qualiteJoins()}
     JOIN clients cl ON cl.id = df.mission_client_id
+    LEFT JOIN iban_autres_dons iad ON iad.donateur_id = don.id
     LEFT JOIN utilisateur_informations_personnelles u_p_re ON u_p_re.utilisateur_id = df.responsable_equipe_id
     LEFT JOIN utilisateur_informations_personnelles u_p_rm ON u_p_rm.utilisateur_id = df.responsable_mission_id
 )
