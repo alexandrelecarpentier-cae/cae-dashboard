@@ -469,7 +469,7 @@
     pane.innerHTML = label('Suivi qualité', 'Dons nouveau / en attente / transmis (ou le statut choisi) avec au moins une alerte — la première alerte qui s\'applique est affichée')
       + (rows.length >= LIST_LIMIT ? `<div class="warn">Liste limitée aux ${LIST_LIMIT} dons les plus récents : réduisez la période ou filtrez pour tout voir.</div>` : '')
       + card(`<div class="chips" id="chips">${chips.join('')}</div>
-        <div class="toolbar"><input class="control" type="search" id="qSearch" placeholder="Rechercher (donateur, recruteur, RUM…)" value="${esc(qualiteSearch)}">
+        <div class="toolbar"><input class="control" type="search" id="qSearch" placeholder="Rechercher (donateur, recruteur, banque, RUM…)" value="${esc(qualiteSearch)}">
         <button class="btn-export" id="qExport" type="button">Exporter en CSV</button><span class="count">${shown.length} don(s)</span></div>`
         + table(H, body, 'Aucun don en alerte pour ces filtres', 640)
         + `<div class="note-small">👯 Doublon iban : l'IBAN du donateur est aussi celui d'au moins un autre donateur au nom ou prénom différent (lignes bancaires annulées ignorées). Un même donateur qui redonne n'est pas concerné (voir « Donateur multiple »).</div>`);
@@ -539,13 +539,13 @@
   let donsSearch = '';
   function renderDons(rows) {
     const s = donsSearch.toLowerCase();
-    const shown = rows.filter((r) => !s || [r.donateur, r.recruteur, r.asso, r.code_mission, r.rum, r.geolocalisation_ville].some((v) => String(v || '').toLowerCase().includes(s)));
+    const shown = rows.filter((r) => !s || [r.donateur, r.recruteur, r.asso, r.code_mission, r.rum, r.geolocalisation_ville, r.banque, r.code_banque].some((v) => String(v || '').toLowerCase().includes(s)));
     const H = [{ l: 'Saisi le' }, { l: 'Mission' }, { l: 'Asso' }, { l: 'Statut' }, { l: 'RUM' }, { l: 'Montant', num: 1 }, { l: 'Type' },
-      { l: 'Recruteur' }, { l: 'Donateur' }, { l: 'Âge', num: 1 }, { l: 'Ville (géoloc.)' }, { l: 'Source' }];
+      { l: 'Recruteur' }, { l: 'Donateur' }, { l: 'Banque' }, { l: 'Âge', num: 1 }, { l: 'Ville (géoloc.)' }, { l: 'Source' }];
     const body = shown.map((r) => `<tr><td>${fmtDateTime(r.created_at)}</td><td>${esc(r.code_mission)}</td><td>${esc(r.asso)}</td>
       <td>${esc(STATUT_DON_LABELS[r.statut] || r.statut)}</td><td>${esc(r.rum)}</td><td class="num">${fmtEuro(r.montant)}</td>
       <td>${esc(r.type_de_don === 'site_prive' ? 'Site privé' : r.type_de_don === 'rue' ? 'Rue' : (r.type_de_don || '—'))}</td>
-      <td>${esc(r.recruteur)}</td><td>${esc(r.donateur)}</td><td class="num">${fmtNum(r.age)}</td><td>${esc(r.geolocalisation_ville)}</td><td>${esc(r.source)}</td></tr>`);
+      <td>${esc(r.recruteur)}</td><td>${esc(r.donateur)}</td><td title="${esc(r.code_banque ? 'Code banque ' + r.code_banque : '')}">${esc(r.banque || '—')}</td><td class="num">${fmtNum(r.age)}</td><td>${esc(r.geolocalisation_ville)}</td><td>${esc(r.source)}</td></tr>`);
     pane.innerHTML = label('Liste des dons', 'Tous statuts (ou le statut choisi), du plus récent au plus ancien')
       + (rows.length >= LIST_LIMIT ? `<div class="warn">Liste limitée aux ${LIST_LIMIT} dons les plus récents : réduisez la période ou filtrez pour tout voir.</div>` : '')
       + card(`<div class="toolbar"><input class="control" type="search" id="dSearch" placeholder="Rechercher (donateur, recruteur, RUM…)" value="${esc(donsSearch)}">
@@ -554,7 +554,7 @@
     search.addEventListener('input', () => { donsSearch = search.value; clearTimeout(search._t); search._t = setTimeout(() => { renderDons(rows); const n = pane.querySelector('#dSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); });
     pane.querySelector('#dExport').addEventListener('click', () => exportCsv('liste-dons', shown, [
       ['created_at', 'Saisi le'], ['lot_date', 'Date de collecte'], ['code_mission', 'Mission'], ['asso', 'Asso'], ['statut', 'Statut'], ['rum', 'RUM'],
-      ['montant', 'Montant'], ['type_de_don', 'Type'], ['recruteur', 'Recruteur'], ['donateur', 'Donateur'], ['age', 'Âge'],
+      ['montant', 'Montant'], ['type_de_don', 'Type'], ['recruteur', 'Recruteur'], ['donateur', 'Donateur'], ['banque', 'Banque'], ['code_banque', 'Code banque'], ['age', 'Âge'],
       ['geolocalisation_ville', 'Ville (géoloc.)'], ['source', 'Source'], ['don_id', 'ID don']]));
   }
 
