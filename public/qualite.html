@@ -156,6 +156,9 @@
   .sub-table td{padding:6px 10px;}
   a.cozapp{color:var(--red); font-weight:700; text-decoration:none; white-space:nowrap;}
   a.cozapp:hover{text-decoration:underline;}
+  .btn-export{font-family:inherit; font-size:12px; font-weight:700; padding:0 14px; height:34px; cursor:pointer;
+    border:1px solid var(--red); border-radius:var(--sharp); background:#fff; color:var(--red);}
+  .btn-export:hover{background:var(--red); color:#fff;}
   .note-small{font-size:11px; color:var(--muted); margin-top:8px; line-height:1.5;}
 </style>
 </head>
@@ -207,6 +210,7 @@
     <button class="tab" data-tab="statuts" type="button">Statut des dons</button>
     <button class="tab" data-tab="types" type="button">Facturation</button>
     <button class="tab" data-tab="dons" type="button">Liste des dons</button>
+    <button class="tab" data-tab="actifs" type="button">Salariés actifs</button>
   </div>
   <div class="filters">
     <div class="filter-row">
@@ -269,7 +273,7 @@
   ];
   const STATUT_DON_LABELS = { nouveau: 'Nouveau', en_attente: 'En attente', transmis: 'Transmis', incomplet: 'Incomplet', annule: 'Annulé' };
   const STATUT_COLORS = { nouveau: '#E2173B', en_attente: '#F29B30', transmis: '#0F0F11', incomplet: '#A7A7AE', annule: '#D9D9DE' };
-  const TAB_SECTION = { synthese: 'kpis', salaries: 'kpis', qualite: 'qualite', transmission: 'transmission', statuts: 'statuts', types: 'types', dons: 'dons' };
+  const TAB_SECTION = { synthese: 'kpis', salaries: 'kpis', qualite: 'qualite', transmission: 'transmission', statuts: 'statuts', types: 'types', dons: 'dons', actifs: 'actifs' };
   const LIST_LIMIT = 3000;
 
   const pane = document.getElementById('pane');
@@ -398,7 +402,8 @@
 
   async function show(tab) {
     const section = TAB_SECTION[tab];
-    const key = section + '?' + filterQuery();
+    // L'onglet « Salariés actifs » ne dépend d'aucun filtre : clé de cache fixe.
+    const key = section === 'actifs' ? 'actifs' : section + '?' + filterQuery();
     if (cache[key]) { render(tab, cache[key]); return; }
     const seq = ++reqSeq;
     pane.innerHTML = '<div class="loading">Chargement depuis Metabase…' + (section === 'kpis' || section === 'qualite' ? '<br>(le contrôle « Doublon iban » parcourt toute la base des IBAN : 10 à 20 s)' : '') + '</div>';
@@ -431,6 +436,7 @@
       case 'statuts': return renderStatuts(rows);
       case 'types': return renderTypes(rows);
       case 'dons': return renderDons(rows);
+      case 'actifs': return renderActifs(rows);
     }
   }
 
@@ -659,6 +665,44 @@
     pane.querySelector('#dBanque').addEventListener('change', (e) => { donsBanque = e.target.value; renderDons(rows); });
     const search = pane.querySelector('#dSearch');
     search.addEventListener('input', () => { donsSearch = search.value; clearTimeout(search._t); search._t = setTimeout(() => { renderDons(rows); const n = pane.querySelector('#dSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); });
+  }
+
+  // Salariés actifs (question 611) — indépendant des filtres ; export CSV
+  // côté navigateur (séparateur « ; » + BOM UTF-8 pour Excel), sans id utilisateur.
+  let actifsSearch = '';
+  const ACTIFS_COLS = [
+    { l: 'Nom', v: (r) => r.nom }, { l: 'Prénom', v: (r) => r.prenom }, { l: 'Email', v: (r) => r.email },
+    { l: 'Matricule', v: (r) => r.matricule }, { l: 'Statut', v: (r) => r.statut }, { l: 'Nature', v: (r) => r.nature },
+    { l: 'Début contrat', v: (r) => fmtDate(r.debut_contrat) }, { l: 'Fin contrat', v: (r) => (r.fin_contrat ? fmtDate(r.fin_contrat) : '') },
+  ];
+  function exportActifs(rows) {
+    const cell = (v) => {
+      let t = String(v == null ? '' : v);
+      if (/^[=+\-@]/.test(t)) t = "'" + t; // neutralise les formules Excel
+      return '"' + t.replace(/"/g, '""') + '"';
+    };
+    const lines = [ACTIFS_COLS.map((c) => cell(c.l)).join(';')]
+      .concat(rows.map((r) => ACTIFS_COLS.map((c) => cell(c.v(r))).join(';')));
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `salaries-actifs-hors-frgen-${isoDate(new Date())}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function renderActifs(rows) {
+    const s = actifsSearch.toLowerCase();
+    const shown = rows.filter((r) => !s || [r.nom, r.prenom, r.email, r.matricule, r.statut, r.nature].some((v) => String(v || '').toLowerCase().includes(s)));
+    const body = shown.map((r) => `<tr>${ACTIFS_COLS.map((c) => `<td>${esc(c.v(r) || '—')}</td>`).join('')}</tr>`);
+    pane.innerHTML = label('Salariés actifs (hors FRGEN)', 'Contrat signé actif aujourd\'hui ou débutant sous 7 jours — les filtres de la page ne s\'appliquent pas')
+      + card(`<div class="toolbar"><input class="control" type="search" id="aSearch" placeholder="Rechercher (nom, email, matricule…)" value="${esc(actifsSearch)}">
+        <span class="count">${shown.length} salarié(s)</span>
+        <button class="btn-export" id="aExport" type="button">Exporter en CSV</button></div>`
+        + table(ACTIFS_COLS, body, 'Aucun salarié actif', 640)
+        + `<div class="note-small">L'export reprend la liste affichée (recherche comprise). Contrats rompus par un avenant de rupture signé et en vigueur exclus.</div>`);
+    pane.querySelector('#aExport').addEventListener('click', () => exportActifs(shown));
+    const search = pane.querySelector('#aSearch');
+    search.addEventListener('input', () => { actifsSearch = search.value; clearTimeout(search._t); search._t = setTimeout(() => { renderActifs(rows); const n = pane.querySelector('#aSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); });
   }
 
   show(currentTab);

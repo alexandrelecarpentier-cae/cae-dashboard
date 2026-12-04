@@ -10,6 +10,8 @@
 //   - statuts     : question 359 "Suivi du statut des dons"
 //   - types       : question 356 "Suivi des dons" (rue / site privé)
 //   - dons        : question 405 "Liste des dons"
+//   - actifs      : question 611 "Salariés actifs (hors FRGEN)" (12/2026),
+//                   indépendante des filtres de la page
 // La question 497 "Veille qualité" est en base MySQL Legacy (base 7), que
 // ce Worker n'interroge pas : non reprise.
 //
@@ -24,7 +26,7 @@ import { codeBanqueLateral } from './banques.js';
 import { excludeClientsClause } from './excluded-clients.js';
 import { donMotifCase } from './sql-rd.js';
 
-export const QUALITE_SECTIONS = ['kpis', 'qualite', 'transmission', 'statuts', 'types', 'dons'];
+export const QUALITE_SECTIONS = ['kpis', 'qualite', 'transmission', 'statuts', 'types', 'dons', 'actifs'];
 export const STATUTS_DON = ['nouveau', 'en_attente', 'transmis', 'incomplet', 'annule'];
 export const STATUTS_MISSION = ['en_cours', 'terminee', 'en_attente', 'annulee'];
 const LIST_LIMIT = 3000;
@@ -388,6 +390,36 @@ WHERE 1=1 ${excludeClientsClause('m')}
 ORDER BY 1, 3;`;
 }
 
+// ---------------------------------------------------------------
+// actifs — question 611 "Salariés actifs (hors FRGEN)" (demande 04/12/2026).
+// Contrat signé (Oneflow) actif aujourd'hui ou débutant dans les 7 jours,
+// statut FRGEN exclu, contrats rompus par un avenant de rupture signé et
+// déjà en vigueur exclus. Même SQL que la question, sans la colonne id
+// utilisateur (retirée de l'affichage et de l'export à la demande). Ne
+// dépend d'aucun filtre de la page.
+// ---------------------------------------------------------------
+function buildActifsQuery() {
+  return `SELECT uip.nom, uip.prenom, u.email, rh.matricule,
+  string_agg(DISTINCT c.statut, ', ') AS statut,
+  string_agg(DISTINCT c.nature_contrat, ', ') AS nature,
+  min(c.date_debut) AS debut_contrat,
+  max(c.date_fin) AS fin_contrat
+FROM contrats c
+JOIN utilisateurs u ON u.id = c.utilisateur_id
+LEFT JOIN utilisateur_informations_personnelles uip ON uip.utilisateur_id = u.id
+LEFT JOIN utilisateur_informations_rh rh ON rh.utilisateur_id = u.id
+WHERE c.oneflow_status = 'signe'
+  AND c.statut IS DISTINCT FROM 'FRGEN'
+  AND c.date_debut <= current_date + 7
+  AND (c.date_fin IS NULL OR c.date_fin >= current_date)
+  AND NOT EXISTS (
+    SELECT 1 FROM avenants a JOIN types_avenants ta ON ta.id = a.type_avenant_id
+    WHERE a.contrat_id = c.id AND a.oneflow_status = 'signe' AND ta.rupture_contrat = true
+      AND coalesce(a.date_debut, a.created_at::date) <= current_date)
+GROUP BY uip.nom, uip.prenom, u.email, rh.matricule, u.id
+ORDER BY uip.nom, uip.prenom;`;
+}
+
 function buildQualiteSectionQuery(section, p) {
   switch (section) {
     case 'kpis': return buildKpisQuery(p);
@@ -396,6 +428,7 @@ function buildQualiteSectionQuery(section, p) {
     case 'statuts': return buildStatutsQuery(p);
     case 'types': return buildTypesQuery(p);
     case 'dons': return buildDonsQuery(p);
+    case 'actifs': return buildActifsQuery();
     default: throw new Error('section inconnue');
   }
 }
