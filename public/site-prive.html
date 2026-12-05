@@ -383,7 +383,7 @@
       <button class="cal-nav" id="calNext" type="button" aria-label="Mois suivant">›</button>
       <div class="cal-summary" id="calSummary"></div>
     </div>
-    <div class="cal-legend">Une barre = un emplacement sur des jours consécutifs de la mission · rouge = emplacement privé disponible · <span style="color:#1B5FA8;font-weight:700;">bleu = emplacement public (jour travaillé, hybride)</span> · <i>italique = jour travaillé sans emplacement associé</i></div>
+    <div class="cal-legend">Une barre = un emplacement sur des jours consécutifs · rouge = emplacement privé disponible · <span style="color:#1B5FA8;font-weight:700;">bleu = emplacement public (jour travaillé, hybride)</span> · <i>italique = jour travaillé sans emplacement associé</i></div>
     <div class="card"><div class="card-inner">
       <div class="cal-weeks" id="calGrid"></div>
     </div></div>
@@ -1003,10 +1003,10 @@
   // - calPerm : emplacements présents sur TOUS les jours de la mission
   //   (jours = ceux qui ont au moins une ligne) -> affichés à part.
   // - calSegs : pour les autres, une barre par suite de jours consécutifs
-  //   de la mission (un jour sans activité de la mission ne coupe pas la barre).
+  //   calendaires (une barre ne recouvre jamais un jour hors mission).
+  function nextDay(iso) { const [y, m, d] = iso.split('-').map(Number); return ymd(new Date(y, m - 1, d + 1)); }
   function buildCalSegments() {
     const days = Object.keys(calByDay).sort();
-    const dayIdx = {}; days.forEach((d, i) => { dayIdx[d] = i; });
     const byKey = {};
     calRows.forEach((r) => {
       const k = calKey(r), d = String(r.jour).slice(0, 10);
@@ -1021,7 +1021,7 @@
       ds.forEach((d) => { (calVisByDay[d] = calVisByDay[d] || []).push(o.row); });
       let seg = null;
       ds.forEach((d) => {
-        if (seg && dayIdx[d] === dayIdx[seg.end] + 1) { seg.end = d; return; }
+        if (seg && d === nextDay(seg.end)) { seg.end = d; return; }
         seg = { key: k, row: o.row, start: d, end: d };
         calSegs.push(seg);
       });
