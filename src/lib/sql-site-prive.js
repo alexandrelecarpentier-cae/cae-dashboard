@@ -467,14 +467,14 @@ where e.code_postal is not null and e.code_postal <> '' ${excludeClientsClause('
 order by 1;`;
 }
 
-// Calendrier d'une mission (onglet "Calendrier") : un emplacement est
+// Roadbook d'une mission (onglet "Roadbook", ex-Calendrier) : un emplacement est
 // affiché sur chaque jour listé dans emplacements_missions.jours_disponibles
 // (tableau de textes au format JJ/MM/AAAA, saisis à la main côté back-office).
 // Indépendant des lots : ce sont les jours où l'emplacement est DISPONIBLE
 // pour la mission, pas les jours effectivement travaillés. Mission
 // obligatoire ; ville / département / site privé optionnels (mêmes filtres
 // que le reste de la page). Les valeurs mal formées sont ignorées.
-// Calendrier d'UNE mission. Trois types de lignes (colonne "kind") :
+// Roadbook d'UNE mission. Trois types de lignes (colonne "kind") :
 // - prive  : jours disponibles (jours_disponibles) des emplacements privés
 // - public : jours réellement travaillés (lots) sur un emplacement public,
 //            missions hybrides uniquement

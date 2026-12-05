@@ -121,7 +121,7 @@
   #state.error{color:var(--red);}
   .hidden{display:none;}
   .empty{padding:24px 16px; text-align:center; color:var(--muted); font-size:13px;}
-  /* Onglets Pilotage / Calendrier */
+  /* Onglets Pilotage / Roadbook */
   .tabs{display:flex; gap:6px; margin:0 0 12px;}
   .tab{background:var(--surface-2); color:var(--muted); border:1px solid var(--line); border-radius:var(--sharp);
     padding:0 14px; height:34px; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.04em;
@@ -130,7 +130,7 @@
   .tab:disabled{opacity:.45; cursor:not-allowed;}
   body.tab-calendrier .periode-field{display:none;}
 
-  /* Calendrier */
+  /* Roadbook */
   .cal-head{display:flex; align-items:center; gap:10px; margin:14px 0 10px;}
   .cal-title{font-size:15px; font-weight:800; text-transform:uppercase; letter-spacing:.02em; min-width:150px; text-align:center;}
   .cal-nav{background:#fff; border:1px solid var(--line); border-radius:var(--sharp); width:34px; height:34px;
@@ -160,6 +160,23 @@
   .cal-tag{font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; padding:1px 6px; border-radius:var(--sharp); border:1px solid var(--line); color:var(--muted);}
   .cal-tag.pub{color:#1B5FA8; border-color:#1B5FA8;}
   .cal-legend{font-size:11.5px; color:var(--muted); margin:0 0 8px;}
+  /* Roadbook : une semaine = une grille ; un emplacement présent plusieurs
+     jours consécutifs = une seule barre qui couvre ces jours */
+  .cal-weeks{display:flex; flex-direction:column; gap:4px;}
+  .cal-week{display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); grid-template-rows:20px; grid-auto-rows:17px; column-gap:4px; row-gap:2px;}
+  .cal-week .cal-cell{min-height:56px;}
+  @media (min-width:720px){ .cal-week .cal-cell{min-height:64px;} }
+  .cal-bar{z-index:1; pointer-events:none; align-self:stretch; margin:0 3px; padding:0 5px; font-size:10.5px; line-height:17px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-radius:3px; background:#FCE4E8; border-left:3px solid var(--red); color:var(--text);}
+  .cal-bar.pub{background:#E3EEF9; border-left-color:#1B5FA8; color:#1B5FA8; font-weight:700;}
+  .cal-bar.sans{background:var(--surface-2); border-left-color:var(--muted); color:var(--muted); font-style:italic;}
+  .cal-bar.cont-l{border-left:none; border-top-left-radius:0; border-bottom-left-radius:0; margin-left:0;}
+  .cal-bar.cont-r{border-top-right-radius:0; border-bottom-right-radius:0; margin-right:0;}
+  .cal-more{z-index:1; pointer-events:none; font-size:10.5px; font-weight:700; color:var(--red); padding:0 6px; line-height:17px;}
+  .cal-perm{display:flex; flex-wrap:wrap; gap:6px;}
+  .cal-chip{font-size:12px; padding:3px 8px; border:1px solid var(--line); border-left:3px solid var(--red); border-radius:var(--sharp); background:#fff;}
+  .cal-chip.pub{border-left-color:#1B5FA8; color:#1B5FA8; font-weight:700;}
+  .cal-chip .sub{color:var(--muted); font-weight:400; font-size:11px;}
 </style>
 </head>
 <body>
@@ -207,7 +224,7 @@
 
   <div class="tabs" id="tabs">
     <button class="tab active" type="button" data-tab="pilotage">Pilotage</button>
-    <button class="tab" type="button" data-tab="calendrier">Calendrier</button>
+    <button class="tab" type="button" data-tab="calendrier">Roadbook</button>
   </div>
 
   <div class="filters">
@@ -318,20 +335,26 @@
 </main>
 
 <main id="calendrierContent" class="hidden">
-  <div class="section-label"><span class="diamond"></span>Calendrier de la mission
+  <div class="section-label"><span class="diamond"></span>Roadbook de la mission
     <span class="note">Emplacements privés : « jours disponibles » renseignés (pas les jours travaillés). Jours travaillés : sans emplacement associé et, pour les missions hybrides, sur un emplacement public.</span>
   </div>
-  <div id="calMessage" class="empty">Sélectionnez une mission dans le filtre « Mission » pour afficher son calendrier.</div>
+  <div id="calMessage" class="empty">Sélectionnez une mission dans le filtre « Mission » pour afficher son roadbook.</div>
   <div id="calBody" class="hidden">
+    <div id="calPermWrap" class="hidden">
+      <div class="section-label"><span class="diamond"></span><span id="calPermTitle">Présents tous les jours de la mission</span>
+        <span class="note">Ces emplacements sont disponibles chaque jour de la mission : ils sont listés ici et retirés du roadbook pour ne pas le surcharger.</span>
+      </div>
+      <div class="card"><div class="card-inner"><div class="cal-perm" id="calPerm"></div></div></div>
+    </div>
     <div class="cal-head">
       <button class="cal-nav" id="calPrev" type="button" aria-label="Mois précédent">‹</button>
       <div class="cal-title" id="calTitle"></div>
       <button class="cal-nav" id="calNext" type="button" aria-label="Mois suivant">›</button>
       <div class="cal-summary" id="calSummary"></div>
     </div>
-    <div class="cal-legend">Nom normal = emplacement privé disponible · <span style="color:#1B5FA8;font-weight:700;">bleu = emplacement public (jour travaillé, hybride)</span> · <i>italique = jour travaillé sans emplacement associé</i></div>
+    <div class="cal-legend">Une barre = un emplacement sur des jours consécutifs de la mission · rouge = emplacement privé disponible · <span style="color:#1B5FA8;font-weight:700;">bleu = emplacement public (jour travaillé, hybride)</span> · <i>italique = jour travaillé sans emplacement associé</i></div>
     <div class="card"><div class="card-inner">
-      <div class="cal-grid" id="calGrid"></div>
+      <div class="cal-weeks" id="calGrid"></div>
     </div></div>
     <div class="section-label"><span class="diamond"></span><span id="calDayTitle">Emplacements du jour</span></div>
     <div class="card"><div class="card-inner">
@@ -809,13 +832,15 @@
   setInterval(tickCountdown, 1000);
 
   // ---------------------------------------------------------------
-  // Onglet Calendrier : emplacements disponibles par jour pour la
+  // Onglet Roadbook (ex-Calendrier) : emplacements disponibles par jour pour la
   // mission sélectionnée dans le filtre "Mission" (jours_disponibles de
   // emplacements_missions). Le filtre Site privé s'applique aussi ;
   // la période Du/Au n'a pas de sens ici (masquée).
   // ---------------------------------------------------------------
   let currentTab = 'pilotage';
   let calRows = [], calByDay = {}, calMonths = [];
+  let calPerm = [], calVisByDay = {}, calSegs = [];
+  const CAL_MAX_LANES = 8;
   let calMonth = '', calSelectedDay = '', calLoadedMissionId = '';
   const calMessageEl = document.getElementById('calMessage');
   const calBodyEl = document.getElementById('calBody');
@@ -829,13 +854,13 @@
     return dt.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   }
 
-  // Le calendrier n'a de sens que pour UNE mission : onglet désactivé
+  // Le roadbook n'a de sens que pour UNE mission : onglet désactivé
   // tant qu'aucune mission n'est sélectionnée (retour sur Pilotage si on la retire).
   const calTabEl = document.querySelector('#tabs .tab[data-tab="calendrier"]');
   function syncCalTab() {
     const ok = !!selectedMissionId;
     calTabEl.disabled = !ok;
-    calTabEl.title = ok ? '' : 'Sélectionnez une mission pour accéder au calendrier';
+    calTabEl.title = ok ? '' : 'Sélectionnez une mission pour accéder au roadbook';
     if (!ok && currentTab === 'calendrier') setTab('pilotage');
   }
 
@@ -860,7 +885,7 @@
     if (!selectedMissionId) {
       calRows = []; calLoadedMissionId = '';
       calBodyEl.classList.add('hidden');
-      calMessageEl.textContent = 'Sélectionnez une mission dans le filtre « Mission » pour afficher son calendrier.';
+      calMessageEl.textContent = 'Sélectionnez une mission dans le filtre « Mission » pour afficher son roadbook.';
       calMessageEl.classList.remove('hidden');
       return;
     }
@@ -873,6 +898,7 @@
       calRows = data.jours || [];
       calByDay = {};
       calRows.forEach((r) => { const k = String(r.jour).slice(0, 10); (calByDay[k] = calByDay[k] || []).push(r); });
+      buildCalSegments();
       const days = Object.keys(calByDay).sort();
       calMonths = Array.from(new Set(days.map((d) => d.slice(0, 7))));
       if (selectedMissionId !== calLoadedMissionId || !calMonths.includes(calMonth)) {
@@ -894,6 +920,41 @@
     renderSyncLabel();
   }
 
+  // Clé d'un "emplacement" du roadbook (les jours sans emplacement forment une seule clé).
+  function calKey(r) { return r.kind === 'sans' ? 'sans' : r.kind + ':' + r.emplacement_id; }
+
+  // - calPerm : emplacements présents sur TOUS les jours de la mission
+  //   (jours = ceux qui ont au moins une ligne) -> affichés à part.
+  // - calSegs : pour les autres, une barre par suite de jours consécutifs
+  //   de la mission (un jour sans activité de la mission ne coupe pas la barre).
+  function buildCalSegments() {
+    const days = Object.keys(calByDay).sort();
+    const dayIdx = {}; days.forEach((d, i) => { dayIdx[d] = i; });
+    const byKey = {};
+    calRows.forEach((r) => {
+      const k = calKey(r), d = String(r.jour).slice(0, 10);
+      const o = byKey[k] = byKey[k] || { row: r, days: new Set() };
+      o.days.add(d);
+    });
+    calPerm = []; calVisByDay = {}; calSegs = [];
+    Object.keys(byKey).forEach((k) => {
+      const o = byKey[k];
+      if (k !== 'sans' && days.length > 1 && o.days.size === days.length) { calPerm.push(o.row); return; }
+      const ds = Array.from(o.days).sort();
+      ds.forEach((d) => { (calVisByDay[d] = calVisByDay[d] || []).push(o.row); });
+      let seg = null;
+      ds.forEach((d) => {
+        if (seg && dayIdx[d] === dayIdx[seg.end] + 1) { seg.end = d; return; }
+        seg = { key: k, row: o.row, start: d, end: d };
+        calSegs.push(seg);
+      });
+    });
+    const ord = { prive: 0, public: 1, sans: 2 };
+    const byName = (a, b) => (ord[a.kind] - ord[b.kind]) || String(a.emplacement_nom || '').localeCompare(String(b.emplacement_nom || ''), 'fr');
+    calPerm.sort(byName);
+    Object.values(calVisByDay).forEach((l) => l.sort(byName));
+  }
+
   function renderCalendar() {
     if (!calRows.length) {
       calBodyEl.classList.add('hidden');
@@ -903,6 +964,14 @@
     }
     calMessageEl.classList.add('hidden');
     calBodyEl.classList.remove('hidden');
+
+    // Section à part : emplacements présents tous les jours
+    document.getElementById('calPermWrap').classList.toggle('hidden', !calPerm.length);
+    document.getElementById('calPermTitle').textContent =
+      'Présents tous les jours de la mission — ' + calPerm.length + ' emplacement' + (calPerm.length > 1 ? 's' : '');
+    document.getElementById('calPerm').innerHTML = calPerm.map((r) =>
+      `<span class="cal-chip${r.kind === 'public' ? ' pub' : ''}">${esc(r.emplacement_nom)} <span class="sub">${esc([r.ville, categorieLabel(r.categorie)].filter(Boolean).join(' · '))}</span></span>`
+    ).join('');
 
     const [y, m] = calMonth.split('-').map(Number);
     document.getElementById('calTitle').textContent = MOIS_FR[m - 1] + ' ' + y;
@@ -917,38 +986,80 @@
       calSelectedDay = Object.keys(calByDay).filter((d) => d.slice(0, 7) === calMonth).sort()[0] || '';
     }
 
+    const nbDays = new Date(y, m, 0).getDate();
+    const monthStart = `${calMonth}-01`, monthEnd = `${calMonth}-${String(nbDays).padStart(2, '0')}`;
     const first = new Date(y, m - 1, 1);
     const offset = (first.getDay() + 6) % 7; // lundi = 0
-    const nbDays = new Date(y, m, 0).getDate();
     const today = ymd(new Date());
-    let html = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((d) => `<div class="cal-dow">${d}</div>`).join('');
-    for (let i = 0; i < offset; i++) html += '<div class="cal-cell out"></div>';
-    for (let d = 1; d <= nbDays; d++) {
-      const key = `${calMonth}-${String(d).padStart(2, '0')}`;
-      const rows = calByDay[key] || [];
-      const cls = ['cal-cell'];
-      if (rows.length) cls.push('has');
-      if (key === today) cls.push('today');
-      if (key === calSelectedDay) cls.push('sel');
-      const names = rows.slice(0, 3).map((r) => `<span class="nm${r.kind === 'public' ? ' pub' : r.kind === 'sans' ? ' sans' : ''}">${esc(r.emplacement_nom)}</span>`).join('') +
-        (rows.length > 3 ? `<span class="nm">+${rows.length - 3}</span>` : '');
-      html += rows.length
-        ? `<button type="button" class="${cls.join(' ')}" data-day="${key}"><span class="dn">${d}</span><span class="cnt">${rows.length}</span>${names}</button>`
-        : `<div class="${cls.join(' ')}"><span class="dn">${d}</span></div>`;
+    let html = '<div class="cal-week">' + ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((d) => `<div class="cal-dow">${d}</div>`).join('') + '</div>';
+    const nbWeeks = Math.ceil((offset + nbDays) / 7);
+    for (let w = 0; w < nbWeeks; w++) {
+      const wDays = [];
+      for (let c = 0; c < 7; c++) {
+        const n = w * 7 + c - offset + 1;
+        wDays.push(n >= 1 && n <= nbDays ? `${calMonth}-${String(n).padStart(2, '0')}` : null);
+      }
+      const inWeek = wDays.filter(Boolean);
+      const wStart = inWeek[0], wEnd = inWeek[inWeek.length - 1];
+      // Barres de la semaine (coupées aux bornes de la semaine et du mois)
+      const segs = [];
+      calSegs.forEach((s) => {
+        if (s.end < wStart || s.start > wEnd) return;
+        const a = s.start < wStart ? wStart : s.start, b = s.end > wEnd ? wEnd : s.end;
+        segs.push({ s, c0: wDays.indexOf(a), c1: wDays.indexOf(b), contL: s.start < a, contR: s.end > b });
+      });
+      segs.sort((p, q) => (p.c0 - q.c0) || ((q.c1 - q.c0) - (p.c1 - p.c0)) || String(p.s.row.emplacement_nom || '').localeCompare(String(q.s.row.emplacement_nom || ''), 'fr'));
+      const laneEnd = [];
+      const hidden = [0, 0, 0, 0, 0, 0, 0];
+      segs.forEach((g) => {
+        let l = laneEnd.findIndex((e) => e < g.c0);
+        if (l === -1) { l = laneEnd.length; laneEnd.push(-1); }
+        laneEnd[l] = g.c1; g.lane = l;
+        if (l >= CAL_MAX_LANES) for (let c = g.c0; c <= g.c1; c++) hidden[c]++;
+      });
+      const shown = Math.min(laneEnd.length, CAL_MAX_LANES);
+      const hasMore = hidden.some((h) => h > 0);
+      const nbRows = 1 + shown + (hasMore ? 1 : 0) + 1;
+      let wh = '';
+      wDays.forEach((key, c) => {
+        const pos = `grid-column:${c + 1};grid-row:1 / span ${nbRows};`;
+        if (!key) { wh += `<div class="cal-cell out" style="${pos}"></div>`; return; }
+        const has = !!calByDay[key];
+        const cls = ['cal-cell'];
+        if (has) cls.push('has');
+        if (key === today) cls.push('today');
+        if (key === calSelectedDay) cls.push('sel');
+        const dn = `<span class="dn">${Number(key.slice(8))}</span>`;
+        wh += has
+          ? `<button type="button" class="${cls.join(' ')}" style="${pos}" data-day="${key}">${dn}</button>`
+          : `<div class="${cls.join(' ')}" style="${pos}">${dn}</div>`;
+      });
+      segs.forEach((g) => {
+        if (g.lane >= CAL_MAX_LANES) return;
+        const r = g.s.row;
+        const cls = ['cal-bar'];
+        if (r.kind === 'public') cls.push('pub');
+        if (r.kind === 'sans') cls.push('sans');
+        if (g.contL) cls.push('cont-l');
+        if (g.contR) cls.push('cont-r');
+        wh += `<div class="${cls.join(' ')}" style="grid-column:${g.c0 + 1} / span ${g.c1 - g.c0 + 1};grid-row:${g.lane + 2};">${esc(r.kind === 'sans' ? 'Sans emplacement' : r.emplacement_nom)}</div>`;
+      });
+      if (hasMore) hidden.forEach((h, c) => { if (h) wh += `<div class="cal-more" style="grid-column:${c + 1};grid-row:${shown + 2};">+${h}</div>`; });
+      html += `<div class="cal-week">${wh}</div>`;
     }
     const grid = document.getElementById('calGrid');
     grid.innerHTML = html;
     grid.querySelectorAll('button.cal-cell').forEach((b) => b.addEventListener('click', () => { calSelectedDay = b.dataset.day; renderCalendar(); }));
 
-    const list = calByDay[calSelectedDay] || [];
+    const list = calVisByDay[calSelectedDay] || [];
     document.getElementById('calDayTitle').textContent = calSelectedDay
-      ? fmtDayLong(calSelectedDay) + ' — ' + list.length + ' emplacement' + (list.length > 1 ? 's' : '')
+      ? fmtDayLong(calSelectedDay) + ' — ' + list.length + ' emplacement' + (list.length > 1 ? 's' : '') + (calPerm.length ? ' (+ ' + calPerm.length + ' présent' + (calPerm.length > 1 ? 's' : '') + ' tous les jours)' : '')
       : 'Emplacements du jour';
     document.getElementById('calDayList').innerHTML = list.map((r) =>
       r.kind === 'sans'
         ? `<li><b><i>Sans emplacement associé</i></b><span class="cal-tag">Jour travaillé</span></li>`
         : `<li><b>${esc(r.emplacement_nom)}</b><span class="sub">${esc([r.ville, categorieLabel(r.categorie)].filter(Boolean).join(' · '))}</span>${r.kind === 'public' ? '<span class="cal-tag pub">Public · jour travaillé</span>' : ''}</li>`
-    ).join('') || '<li class="sub">Aucun emplacement ce mois-ci.</li>';
+    ).join('') || '<li class="sub">' + (calPerm.length ? 'Uniquement les emplacements présents tous les jours (voir plus haut).' : 'Aucun emplacement ce mois-ci.') + '</li>';
   }
 
   document.getElementById('calPrev').addEventListener('click', () => {

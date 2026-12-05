@@ -833,7 +833,7 @@ async function handleSitePrive(url, env) {
 }
 
 // ---------------------------------------------------------------
-// /api/site-prive-calendrier — onglet "Calendrier" de /site-prive :
+// /api/site-prive-calendrier — onglet "Roadbook" (ex-Calendrier) de /site-prive :
 // emplacements disponibles par jour pour UNE mission (champ
 // jours_disponibles de emplacements_missions). Mission obligatoire.
 // ---------------------------------------------------------------
