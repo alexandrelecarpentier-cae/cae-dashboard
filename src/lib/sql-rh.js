@@ -37,15 +37,14 @@ function filtersClause(p) {
 // associés, hors clients exclus.
 function baseCte(p) {
   return `with lots_f as (
-  select l.id, l.mission_id, l.utilisateur_id, l.emplacement_id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
+  select l.id, l.mission_id, l.utilisateur_id, l.emplacement_id, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
   from lots l
   join missions m on m.id = l.mission_id
   where ${filtersClause(p)}
-    and (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
     ${excludeClientsClause('m')}
 ),
 dons_f as (
-  select d.id, d.lot_id
+  select d.id, d.lot_id, l.complet
   from dons d
   join lots_f l on l.id = d.lot_id
   where d.statut in ${STATUTS_VALIDES}
@@ -59,21 +58,21 @@ function buildGlobalStatsQuery(p) {
   return `${baseCte(p)},
 agg as (
   select
-    count(*) as nb_lots,
+    count(*) filter (where complet) as nb_lots,
     count(distinct mission_id) as nb_missions,
-    sum(nombre_horaires_rue) as heures_rue,
-    sum(nombre_horaires_remuneration) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) as heures_remuneration,
-    count(*) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) as jours_presence,
-    count(*) filter (where emplacement_id is not null) as lots_emplacement_renseigne
+    sum(nombre_horaires_rue) filter (where complet) as heures_rue,
+    sum(nombre_horaires_remuneration) filter (where complet and coalesce(nombre_horaires_remuneration, 0) <> 0) as heures_remuneration,
+    count(*) filter (where complet and coalesce(nombre_horaires_remuneration, 0) <> 0) as jours_presence,
+    count(*) filter (where complet and emplacement_id is not null) as lots_emplacement_renseigne
   from lots_f
 ),
 dons_agg as (
-  select count(distinct id) as bs_reel from dons_f
+  select count(distinct id) as bs_reel, count(distinct id) filter (where complet) as bs_reel_complet from dons_f
 )
 select
   a.nb_missions, a.heures_rue,
   coalesce(da.bs_reel, 0) as bs_reel,
-  case when coalesce(a.heures_rue,0) > 0 then coalesce(da.bs_reel,0)::float / a.heures_rue else null end as taux_reel,
+  case when coalesce(a.heures_rue,0) > 0 then coalesce(da.bs_reel_complet,0)::float / a.heures_rue else null end as taux_reel,
   case when a.nb_lots > 0 then coalesce(a.jours_presence,0)::float / a.nb_lots else null end as taux_presence,
   case when a.nb_lots > 0 then a.lots_emplacement_renseigne::float / a.nb_lots else null end as taux_completion_emplacement
 from agg a, dons_agg da;`;
@@ -85,17 +84,17 @@ function buildMissionsOverviewQuery(p) {
   return `${baseCte(p)},
 par_mission as (
   select mission_id,
-    count(*) as nb_lots,
+    count(*) filter (where complet) as nb_lots,
     count(distinct utilisateur_id) as nb_recruteurs,
-    sum(nombre_horaires_rue) as heures_rue,
-    sum(nombre_horaires_remuneration) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) as heures_remuneration,
-    count(*) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) as jours_presence,
-    count(*) filter (where emplacement_id is not null) as lots_emplacement_renseigne
+    sum(nombre_horaires_rue) filter (where complet) as heures_rue,
+    sum(nombre_horaires_remuneration) filter (where complet and coalesce(nombre_horaires_remuneration, 0) <> 0) as heures_remuneration,
+    count(*) filter (where complet and coalesce(nombre_horaires_remuneration, 0) <> 0) as jours_presence,
+    count(*) filter (where complet and emplacement_id is not null) as lots_emplacement_renseigne
   from lots_f
   group by 1
 ),
 dons_mission as (
-  select l.mission_id, count(distinct d.id) as bs_reel
+  select l.mission_id, count(distinct d.id) as bs_reel, count(distinct d.id) filter (where d.complet) as bs_reel_complet
   from dons_f d
   join lots_f l on l.id = d.lot_id
   group by 1
@@ -103,7 +102,7 @@ dons_mission as (
 select m.id as mission_id, m.code_mission, m.code_mission_client, m.statut_mission, cl.nom as client_nom,
   pm.nb_recruteurs, pm.heures_rue,
   coalesce(dm.bs_reel, 0) as bs_reel,
-  case when coalesce(pm.heures_rue,0) > 0 then coalesce(dm.bs_reel,0)::float / pm.heures_rue else null end as taux_reel,
+  case when coalesce(pm.heures_rue,0) > 0 then coalesce(dm.bs_reel_complet,0)::float / pm.heures_rue else null end as taux_reel,
   case when pm.nb_lots > 0 then coalesce(pm.jours_presence,0)::float / pm.nb_lots else null end as taux_presence,
   case when pm.nb_lots > 0 then pm.lots_emplacement_renseigne::float / pm.nb_lots else null end as taux_completion_emplacement
 from par_mission pm
@@ -280,30 +279,29 @@ order by pm.derniere_arrivee desc;`;
 function buildRecruteursParMissionQuery(id_mission, dateRange) {
   const dateFilter = dateFilterClause('l.date', dateRange);
   return `with lots_f as (
-  select l.id, l.utilisateur_id, l.emplacement_id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
+  select l.id, l.utilisateur_id, l.emplacement_id, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
   from lots l
   where l.mission_id = '${id_mission}'
-    and (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
     ${dateFilter}
 ),
 dons_f as (
-  select d.id, d.lot_id, d.montant
+  select d.id, d.lot_id, d.montant, l.complet
   from dons d
   join lots_f l on l.id = d.lot_id
   where d.statut in ${STATUTS_VALIDES}
 ),
 par_recruteur as (
   select utilisateur_id,
-    count(*) as nb_lots,
-    sum(nombre_horaires_rue) as heures_rue,
-    sum(nombre_horaires_remuneration) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) as heures_remuneration,
-    count(*) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) as jours_presence,
-    count(*) filter (where emplacement_id is not null) as lots_emplacement_renseigne
+    count(*) filter (where complet) as nb_lots,
+    sum(nombre_horaires_rue) filter (where complet) as heures_rue,
+    sum(nombre_horaires_remuneration) filter (where complet and coalesce(nombre_horaires_remuneration, 0) <> 0) as heures_remuneration,
+    count(*) filter (where complet and coalesce(nombre_horaires_remuneration, 0) <> 0) as jours_presence,
+    count(*) filter (where complet and emplacement_id is not null) as lots_emplacement_renseigne
   from lots_f
   group by 1
 ),
 dons_recruteur as (
-  select l.utilisateur_id, count(distinct d.id) as bs_reel, avg(d.montant) as don_moyen
+  select l.utilisateur_id, count(distinct d.id) as bs_reel, count(distinct d.id) filter (where d.complet) as bs_reel_complet, avg(d.montant) as don_moyen
   from dons_f d
   join lots_f l on l.id = d.lot_id
   group by 1
@@ -335,7 +333,7 @@ recruteur_rows as (
     coalesce(uip.prenom || ' ' || uip.nom, u.email) as recruteur,
     pr.nb_lots, pr.heures_rue,
     coalesce(dr.bs_reel, 0) as bs_reel,
-    case when coalesce(pr.heures_rue,0) > 0 then coalesce(dr.bs_reel,0)::float / pr.heures_rue else null end as taux_reel,
+    case when coalesce(pr.heures_rue,0) > 0 then coalesce(dr.bs_reel_complet,0)::float / pr.heures_rue else null end as taux_reel,
     case when pr.nb_lots > 0 then coalesce(pr.jours_presence,0)::float / pr.nb_lots else null end as taux_presence,
     case when pr.nb_lots > 0 then pr.lots_emplacement_renseigne::float / pr.nb_lots else null end as taux_completion_emplacement,
     dr.don_moyen,
@@ -348,22 +346,22 @@ recruteur_rows as (
 ),
 total_agg as (
   select
-    count(*) as nb_lots,
-    sum(nombre_horaires_rue) as heures_rue,
-    sum(nombre_horaires_remuneration) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) as heures_remuneration,
-    count(*) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) as jours_presence,
-    count(*) filter (where emplacement_id is not null) as lots_emplacement_renseigne
+    count(*) filter (where complet) as nb_lots,
+    sum(nombre_horaires_rue) filter (where complet) as heures_rue,
+    sum(nombre_horaires_remuneration) filter (where complet and coalesce(nombre_horaires_remuneration, 0) <> 0) as heures_remuneration,
+    count(*) filter (where complet and coalesce(nombre_horaires_remuneration, 0) <> 0) as jours_presence,
+    count(*) filter (where complet and emplacement_id is not null) as lots_emplacement_renseigne
   from lots_f
 ),
 total_dons as (
-  select count(distinct id) as bs_reel, avg(montant) as don_moyen from dons_f
+  select count(distinct id) as bs_reel, count(distinct id) filter (where complet) as bs_reel_complet, avg(montant) as don_moyen from dons_f
 ),
 total_row as (
   select
     1 as sort_order, null::uuid as utilisateur_id, 'TOTAL' as recruteur,
     ta.nb_lots, ta.heures_rue,
     coalesce(td.bs_reel, 0) as bs_reel,
-    case when coalesce(ta.heures_rue,0) > 0 then coalesce(td.bs_reel,0)::float / ta.heures_rue else null end as taux_reel,
+    case when coalesce(ta.heures_rue,0) > 0 then coalesce(td.bs_reel_complet,0)::float / ta.heures_rue else null end as taux_reel,
     case when ta.nb_lots > 0 then coalesce(ta.jours_presence,0)::float / ta.nb_lots else null end as taux_presence,
     case when ta.nb_lots > 0 then ta.lots_emplacement_renseigne::float / ta.nb_lots else null end as taux_completion_emplacement,
     td.don_moyen,

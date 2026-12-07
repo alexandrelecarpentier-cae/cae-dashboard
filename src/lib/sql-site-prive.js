@@ -66,18 +66,19 @@ function filtersClause(p) {
 // mission/client/emplacement/période si demandé, hors clients exclus.
 function baseCte(p) {
   return `with lots_f as (
-  select l.id, l.mission_id, l.emplacement_id, l.date, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration,
+  select l.id, l.mission_id, l.emplacement_id, l.date, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet,
+    case when (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) then case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end else 0 end as nombre_horaires_rue,
+    case when (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) then case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end else 0 end as nombre_horaires_remuneration,
     l.utilisateur_id, m.responsable_equipe_id,
     e.categorie, e.nom as emplacement_nom, e.type_emplacement
   from lots l
   left join emplacements e on e.id = l.emplacement_id
   join missions m on m.id = l.mission_id
   where ${filtersClause(p)}
-    and (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
     ${excludeClientsClause('m')}
 ),
 dons_f as (
-  select d.id, d.montant, d.lot_id
+  select d.id, d.montant, d.lot_id, l.complet
   from dons d
   join lots_f l on l.id = d.lot_id
   where d.statut in ${STATUTS_VALIDES}
@@ -94,12 +95,11 @@ function wholeMissionCtes(p) {
   const dateSql = dateClauses.length ? ' and ' + dateClauses.join(' and ') : '';
   return `scope_missions as (select distinct mission_id from lots_f),
 lots_m as (
-  select l.id, l.mission_id, l.emplacement_id,
-    case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue
+  select l.id, l.mission_id, l.emplacement_id, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet,
+    case when (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) then case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end else 0 end as nombre_horaires_rue
   from lots l
   join missions m on m.id = l.mission_id
-  where l.mission_id in (select mission_id from scope_missions)
-    and (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)${dateSql}
+  where l.mission_id in (select mission_id from scope_missions)${dateSql}
     ${excludeClientsClause('m')}
 )`;
 }
@@ -115,13 +115,13 @@ heures as (
   from lots_f
 ),
 dons_agg as (
-  select count(distinct id) as bs_reel, avg(montant) as don_moyen from dons_f
+  select count(distinct id) as bs_reel, count(distinct id) filter (where complet) as bs_reel_complet, avg(montant) as don_moyen from dons_f
 ),
 heures_m as (
   select sum(nombre_horaires_rue) as heures_rue_mission from lots_m
 ),
 dons_m as (
-  select count(distinct d.id) as bs_reel_mission
+  select count(distinct d.id) as bs_reel_mission, count(distinct d.id) filter (where l.complet) as bs_reel_mission_complet
   from dons d
   join lots_m l on l.id = d.lot_id
   where d.statut in ${STATUTS_VALIDES}
@@ -131,11 +131,11 @@ select
   (select count(distinct mission_id) from lots_f) as nb_missions,
   h.heures_rue,
   coalesce(da.bs_reel, 0) as bs_reel,
-  case when coalesce(h.heures_rue,0) > 0 then coalesce(da.bs_reel,0)::float / h.heures_rue else null end as taux_reel,
+  case when coalesce(h.heures_rue,0) > 0 then coalesce(da.bs_reel_complet,0)::float / h.heures_rue else null end as taux_reel,
   da.don_moyen,
   hm.heures_rue_mission,
   coalesce(dm.bs_reel_mission, 0) as bs_reel_mission,
-  case when coalesce(hm.heures_rue_mission,0) > 0 then coalesce(dm.bs_reel_mission,0)::float / hm.heures_rue_mission else null end as taux_reel_mission
+  case when coalesce(hm.heures_rue_mission,0) > 0 then coalesce(dm.bs_reel_mission_complet,0)::float / hm.heures_rue_mission else null end as taux_reel_mission
 from heures h, dons_agg da, heures_m hm, dons_m dm;`;
 }
 
@@ -156,7 +156,7 @@ par_cat as (
 ),
 dons_cat as (
   select l.categorie,
-    count(distinct d.id) as bs_reel, avg(d.montant) as don_moyen
+    count(distinct d.id) as bs_reel, count(distinct d.id) filter (where l.complet) as bs_reel_complet, avg(d.montant) as don_moyen
   from dons_f d
   join lots_f l on l.id = d.lot_id
   where l.categorie is not null
@@ -164,7 +164,7 @@ dons_cat as (
 )
 select pc.categorie, pc.nb_emplacements, pc.heures_rue,
   coalesce(dc.bs_reel, 0) as bs_reel, dc.don_moyen,
-  case when coalesce(pc.heures_rue,0) > 0 then coalesce(dc.bs_reel,0)::float / pc.heures_rue else null end as taux_reel
+  case when coalesce(pc.heures_rue,0) > 0 then coalesce(dc.bs_reel_complet,0)::float / pc.heures_rue else null end as taux_reel
 from par_cat pc
 left join dons_cat dc on dc.categorie = pc.categorie
 order by bs_reel desc nulls last;`;
@@ -198,7 +198,7 @@ jours_ei as (
   group by 1,2,3,4,5,6
 ),
 dons_ei as (
-  select l.date, l.emplacement_id, l.mission_id, count(distinct d.id) as bs_reel
+  select l.date, l.emplacement_id, l.mission_id, count(distinct d.id) as bs_reel, count(distinct d.id) filter (where l.complet) as bs_reel_complet
   from dons_f d
   join lots_f l on l.id = d.lot_id
   group by 1,2,3
@@ -206,7 +206,7 @@ dons_ei as (
 select j.date, j.emplacement_nom, e.ville, j.categorie, m.code_mission, cl.nom as client_nom,
   case when j.emplacement_id is null then 'sans' when j.type_emplacement = 'public' then 'public' else 'prive' end as kind,
   j.heures_rue, coalesce(dj.bs_reel, 0) as bs_reel,
-  case when coalesce(j.heures_rue,0) > 0 then coalesce(dj.bs_reel,0)::float / j.heures_rue else null end as taux_reel,
+  case when coalesce(j.heures_rue,0) > 0 then coalesce(dj.bs_reel_complet,0)::float / j.heures_rue else null end as taux_reel,
   j.nb_rd, j.nb_re
 from jours_ei j
 left join emplacements e on e.id = j.emplacement_id
@@ -237,13 +237,13 @@ jours as (
   group by 1
 ),
 dons_jours as (
-  select ${bucketSql(granularity, 'l.date')} as periode, count(distinct d.id) as bs_reel
+  select ${bucketSql(granularity, 'l.date')} as periode, count(distinct d.id) as bs_reel, count(distinct d.id) filter (where l.complet) as bs_reel_complet
   from dons_f d
   join lots_f l on l.id = d.lot_id
   group by 1
 )
 select j.periode, j.heures_rue, coalesce(dj.bs_reel, 0) as bs_reel,
-  case when coalesce(j.heures_rue,0) > 0 then coalesce(dj.bs_reel,0)::float / j.heures_rue else null end as taux_reel
+  case when coalesce(j.heures_rue,0) > 0 then coalesce(dj.bs_reel_complet,0)::float / j.heures_rue else null end as taux_reel
 from jours j
 left join dons_jours dj on dj.periode = j.periode
 order by j.periode;`;
@@ -324,14 +324,14 @@ par_ens as (
 ),
 dons_ens as (
   select le.enseigne,
-    count(distinct d.id) as bs_reel, avg(d.montant) as don_moyen
+    count(distinct d.id) as bs_reel, count(distinct d.id) filter (where d.complet) as bs_reel_complet, avg(d.montant) as don_moyen
   from dons_f d
   join lots_ens le on le.id = d.lot_id
   group by 1
 )
 select pe.enseigne, pe.nb_emplacements, pe.heures_rue,
   coalesce(de.bs_reel, 0) as bs_reel, de.don_moyen,
-  case when coalesce(pe.heures_rue,0) > 0 then coalesce(de.bs_reel,0)::float / pe.heures_rue else null end as taux_reel
+  case when coalesce(pe.heures_rue,0) > 0 then coalesce(de.bs_reel_complet,0)::float / pe.heures_rue else null end as taux_reel
 from par_ens pe
 left join dons_ens de on de.enseigne = pe.enseigne
 order by bs_reel desc nulls last;`;
@@ -358,7 +358,7 @@ par_mission as (
 ),
 dons_mission as (
   select l.mission_id,
-    count(distinct d.id) as bs_reel, avg(d.montant) as don_moyen
+    count(distinct d.id) as bs_reel, count(distinct d.id) filter (where l.complet) as bs_reel_complet, avg(d.montant) as don_moyen
   from dons d
   join lots_m l on l.id = d.lot_id
   where d.statut in ${STATUTS_VALIDES}
@@ -367,7 +367,7 @@ dons_mission as (
 select pm.mission_id, m.code_mission, m.code_mission_client, cl.nom as client_nom,
   pm.nb_emplacements, pm.heures_rue,
   coalesce(dm.bs_reel, 0) as bs_reel, dm.don_moyen,
-  case when coalesce(pm.heures_rue,0) > 0 then coalesce(dm.bs_reel,0)::float / pm.heures_rue else null end as taux_reel
+  case when coalesce(pm.heures_rue,0) > 0 then coalesce(dm.bs_reel_complet,0)::float / pm.heures_rue else null end as taux_reel
 from par_mission pm
 join missions m on m.id = pm.mission_id
 left join clients cl on cl.id = m.client_id
@@ -393,14 +393,14 @@ par_site as (
 ),
 dons_site as (
   select l.emplacement_id,
-    count(distinct d.id) as bs_reel, avg(d.montant) as don_moyen
+    count(distinct d.id) as bs_reel, count(distinct d.id) filter (where l.complet) as bs_reel_complet, avg(d.montant) as don_moyen
   from dons_f d
   join lots_f l on l.id = d.lot_id
   group by 1
 )
 select ps.emplacement_id, ps.emplacement_nom, e.ville, ps.nb_jours, ps.heures_rue,
   coalesce(ds.bs_reel, 0) as bs_reel, ds.don_moyen,
-  coalesce(ds.bs_reel,0)::float / ps.heures_rue as taux_reel
+  coalesce(ds.bs_reel_complet,0)::float / ps.heures_rue as taux_reel
 from par_site ps
 join emplacements e on e.id = ps.emplacement_id
 left join dons_site ds on ds.emplacement_id = ps.emplacement_id

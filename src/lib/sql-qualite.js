@@ -145,13 +145,14 @@ function buildKpisQuery(p) {
     WHERE ${scopeClause(p)}
 ),
 dons_f AS (
-    SELECT d.*, l.utilisateur_id AS lot_utilisateur_id
+    SELECT d.*, l.utilisateur_id AS lot_utilisateur_id,
+      (coalesce(l.heures_remuneration_completes, true) OR l.date < CURRENT_DATE) AS lot_complet
     FROM dons d
     JOIN lots_f l ON l.id = d.lot_id
 ),
 ${qualiteCtes('dons_f')},
 dons_q AS (
-    SELECT df.id, df.statut, df.montant, df.lot_utilisateur_id,
+    SELECT df.id, df.statut, df.montant, df.lot_utilisateur_id, df.lot_complet,
       coalesce(dts.nb_dons_total, 0) AS nb_dons_total,
       ${MOTIF} AS motif,
       CASE WHEN don.date_de_naissance IS NOT NULL THEN DATE_PART('year', AGE(df.created_at, don.date_de_naissance)) END AS age_donateur
@@ -160,16 +161,17 @@ dons_q AS (
 ),
 heures AS (
     SELECT utilisateur_id, GROUPING(utilisateur_id) AS is_total,
-      SUM(nombre_horaires_rue) FILTER (WHERE presence_recruteur IS DISTINCT FROM false)::numeric AS heures_rue,
-      SUM(nombre_horaires_remuneration) FILTER (WHERE coalesce(nombre_horaires_remuneration, 0) <> 0 AND presence_recruteur IS DISTINCT FROM false)::numeric AS heures_rem
+      -- journée du jour aux heures non déclarées : ignorée pour les heures jusqu'au lendemain (ses BS comptent, cf. stats)
+      SUM(nombre_horaires_rue) FILTER (WHERE presence_recruteur IS DISTINCT FROM false AND (coalesce(heures_remuneration_completes, true) OR date < CURRENT_DATE))::numeric AS heures_rue,
+      SUM(nombre_horaires_remuneration) FILTER (WHERE coalesce(nombre_horaires_remuneration, 0) <> 0 AND presence_recruteur IS DISTINCT FROM false AND (coalesce(heures_remuneration_completes, true) OR date < CURRENT_DATE))::numeric AS heures_rem
     FROM lots_f
-    WHERE coalesce(heures_remuneration_completes, true) OR date < CURRENT_DATE
     GROUP BY GROUPING SETS ((utilisateur_id), ())
 ),
 stats AS (
     SELECT lot_utilisateur_id AS utilisateur_id, GROUPING(lot_utilisateur_id) AS is_total,
       COUNT(DISTINCT id) FILTER (WHERE statut IN ('nouveau','en_attente','transmis','incomplet','annule')) AS bs_rue,
       COUNT(DISTINCT id) FILTER (WHERE statut IN ('nouveau','en_attente','transmis')) AS bs_reel,
+      COUNT(DISTINCT id) FILTER (WHERE statut IN ('nouveau','en_attente','transmis') AND lot_complet) AS bs_reel_complet,
       AVG(montant) FILTER (WHERE statut IN ('nouveau','en_attente','transmis')) AS don_moyen,
       PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY age_donateur) FILTER (WHERE statut IN ('nouveau','en_attente','transmis')) AS age_median,
       COUNT(DISTINCT id) FILTER (WHERE statut = 'incomplet') AS bs_incomplets,
@@ -200,7 +202,7 @@ SELECT
   COALESCE(s.suspects_nouveau, 0) AS suspects_nouveau,
   COALESCE(s.suspects_annules, 0) AS suspects_annules,
   COALESCE(s.doublons_iban, 0) AS doublons_iban,
-  COALESCE(s.bs_reel, 0)::numeric / NULLIF(h.heures_rue, 0) AS taux_reel,
+  COALESCE(s.bs_reel_complet, 0)::numeric / NULLIF(h.heures_rue, 0) AS taux_reel,
   h.heures_rue / NULLIF(h.heures_rem, 0) AS ratio_h,
   COALESCE(s.bs_reel, 0)::numeric / NULLIF(s.bs_rue, 0) AS taux_transfo,
   s.nb_moins_25::numeric / NULLIF(s.nb_age_connu, 0) AS pct_moins_25
