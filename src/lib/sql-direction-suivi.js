@@ -52,8 +52,8 @@ function lotStatsCte(p, withAges = false) {
   return `with lf as (
   select l.id, l.date, l.mission_id, l.utilisateur_id, m.client_id,
     case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as hr,
-    case when coalesce(l.nombre_horaires_remuneration, 0) <> 0 then l.nombre_horaires_remuneration end as hrem,
-    (coalesce(l.nombre_horaires_remuneration, 0) = 0) as absent
+    case when (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0 then l.nombre_horaires_remuneration end as hrem,
+    ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0) as absent
   from lots l
   join missions m on m.id = l.mission_id
   where ${lotsWhere(p)}

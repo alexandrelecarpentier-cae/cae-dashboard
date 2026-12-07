@@ -85,7 +85,7 @@ order by m.date_debut desc nulls last;`;
 function buildPerformanceParMissionQuery(id_utilisateur) {
   return `with u as (select '${id_utilisateur}'::uuid as id),
 lots_u as (
-  select l.id, l.mission_id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, l.nombre_horaires_remuneration, l.heures_remuneration_completes, (coalesce(l.nombre_horaires_remuneration, 0) = 0 and coalesce(ta.code in ${CODES_ABSENCE_IGNORES}, false)) as absence_ignoree, (ta.code is not null) as a_code_absence
+  select l.id, l.mission_id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration, l.heures_remuneration_completes, ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and coalesce(ta.code in ${CODES_ABSENCE_IGNORES}, false)) as absence_ignoree, (ta.code is not null) as a_code_absence
   from lots l
   join u on l.utilisateur_id = u.id
   join missions m on m.id = l.mission_id
@@ -167,7 +167,7 @@ ms as (
   select l.mission_id from lots l join u on l.utilisateur_id = u.id
 ),
 lots_u as (
-  select l.id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, l.nombre_horaires_remuneration, l.heures_remuneration_completes, (coalesce(l.nombre_horaires_remuneration, 0) = 0 and coalesce(ta.code in ${CODES_ABSENCE_IGNORES}, false)) as absence_ignoree, (ta.code is not null) as a_code_absence
+  select l.id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration, l.heures_remuneration_completes, ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and coalesce(ta.code in ${CODES_ABSENCE_IGNORES}, false)) as absence_ignoree, (ta.code is not null) as a_code_absence
   from lots l
   join u on l.utilisateur_id = u.id
   join missions m on m.id = l.mission_id

@@ -87,7 +87,7 @@ function buildMissionsDataQuery(rmId, clientId, dateRange, missionId) {
 lots_mission AS (
   SELECT l.id, l.mission_id, l.utilisateur_id, l.date,
     case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end AS heures_rue,
-    CASE WHEN coalesce(l.nombre_horaires_remuneration, 0) <> 0 THEN l.nombre_horaires_remuneration ELSE 0 END AS heures_rem
+    CASE WHEN (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0 THEN l.nombre_horaires_remuneration ELSE 0 END AS heures_rem
   FROM lots l
   WHERE l.mission_id IN (SELECT id FROM filtered_missions)
     AND (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
@@ -217,7 +217,7 @@ function buildSalariesQuery(rmId, clientId, dateRange, missionId) {
 lots_mission AS (
   SELECT l.id, l.mission_id, l.utilisateur_id, l.date,
     case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end AS heures_rue,
-    CASE WHEN coalesce(l.nombre_horaires_remuneration, 0) <> 0 THEN l.nombre_horaires_remuneration ELSE 0 END AS heures_rem
+    CASE WHEN (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0 THEN l.nombre_horaires_remuneration ELSE 0 END AS heures_rem
   FROM lots l
   WHERE l.mission_id IN (SELECT id FROM filtered_missions)
     AND (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
@@ -428,7 +428,7 @@ jours_calc AS (
 ),
 lots_f AS (
   SELECT l.id, l.mission_id, l.date, l.utilisateur_id,
-    (coalesce(l.nombre_horaires_remuneration, 0) <> 0) AS present,
+    ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0) AS present,
     coalesce(l.utilisateur_id = m.responsable_equipe_id, FALSE) AS est_re
   FROM lots l
   JOIN missions m ON m.id = l.mission_id

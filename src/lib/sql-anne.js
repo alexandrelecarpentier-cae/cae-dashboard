@@ -184,8 +184,8 @@ ctr_l AS (
 lf AS (
   SELECT l.id AS lot_id, l.date AS jour, l.utilisateur_id, l.emplacement_id,
     CASE WHEN l.presence_recruteur IS DISTINCT FROM false THEN l.nombre_horaires_rue ELSE 0 END AS hr,
-    CASE WHEN coalesce(l.nombre_horaires_remuneration, 0) <> 0 THEN l.nombre_horaires_remuneration ELSE 0 END AS hrem,
-    (coalesce(l.nombre_horaires_remuneration, 0) <> 0) AS presente,
+    CASE WHEN (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0 THEN l.nombre_horaires_remuneration ELSE 0 END AS hrem,
+    ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0) AS presente,
     ta.code AS abs_code, ta.libelle AS abs_libelle,
     coalesce(cm.grade, cl.grade) AS grade_raw,
     mis.*

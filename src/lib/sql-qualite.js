@@ -161,7 +161,7 @@ dons_q AS (
 heures AS (
     SELECT utilisateur_id, GROUPING(utilisateur_id) AS is_total,
       SUM(nombre_horaires_rue) FILTER (WHERE presence_recruteur IS DISTINCT FROM false)::numeric AS heures_rue,
-      SUM(nombre_horaires_remuneration) FILTER (WHERE coalesce(nombre_horaires_remuneration, 0) <> 0)::numeric AS heures_rem
+      SUM(nombre_horaires_remuneration) FILTER (WHERE coalesce(nombre_horaires_remuneration, 0) <> 0 AND presence_recruteur IS DISTINCT FROM false)::numeric AS heures_rem
     FROM lots_f
     WHERE coalesce(heures_remuneration_completes, true) OR date < CURRENT_DATE
     GROUP BY GROUPING SETS ((utilisateur_id), ())
