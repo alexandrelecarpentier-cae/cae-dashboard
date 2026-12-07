@@ -21,9 +21,9 @@
   "tt": "Nb heures rue"
  },
  "Heures rémunérées": {
-  "f": "SOMME(nombre_horaires_remuneration) sur les journées « présentes » (au moins 1 h rémunérée)",
-  "e": "Trois journées à 7,5 h, 8 h et 0 h → 15,5 h (la journée à 0 h n'est pas présente).",
-  "v": "lots.nombre_horaires_remuneration (≠ 0 = journée présente)",
+  "f": "SOMME(nombre_horaires_remuneration) sur les journées « présentes » (au moins 1 h rémunérée) ; journée notée absente (presence_recruteur = faux) = 0 h, sauf export de paie",
+  "e": "Trois journées à 7,5 h, 8 h et 0 h, plus une journée notée absente avec 7 h saisies → 15,5 h (la journée à 0 h et la journée absente ne sont pas présentes).",
+  "v": "lots.nombre_horaires_remuneration (≠ 0 = journée présente) ; lots.presence_recruteur = faux → 0 h",
   "fmt": "Entier ou 1 décimale",
   "tt": "Heures rém. ; Nb heures rémunérées"
  },
@@ -91,14 +91,14 @@
   "tt": "Ratio h ; Ratio"
  },
  "Taux de présence": {
-  "f": "journées présentes ÷ journées prévues × 100, plafonné à 100 %. Une journée est présente si elle a au moins 1 h rémunérée.",
+  "f": "journées présentes ÷ journées prévues × 100, plafonné à 100 %. Une journée est présente si elle a au moins 1 h rémunérée ; une journée notée absente (presence_recruteur = faux) ne l'est jamais, même avec des heures saisies.",
   "e": "22 journées présentes sur 26 prévues → 84,6 %.",
   "v": "lots (1 lot = 1 journée prévue) ; lots.nombre_horaires_remuneration ; types_absences.code (codes ignorés)",
   "fmt": "Pourcentage, 1 décimale (100 % max)",
   "tt": "Taux de présence"
  },
  "% absence": {
-  "f": "100 % − taux de présence  =  journées sans heure rémunérée ÷ journées prévues",
+  "f": "100 % − taux de présence  =  journées sans heure rémunérée (dont journées notées absentes) ÷ journées prévues",
   "e": "4 journées sans heure rémunérée sur 26 → 15,4 %.",
   "v": "lots.nombre_horaires_remuneration",
   "fmt": "Pourcentage, 1 décimale",
@@ -413,7 +413,7 @@
   "tt": ""
  },
  "Liste - Journées et absences": {
-  "f": "liste = lots de la période ; présent : heures rémunérées > 0 ; absent : = 0 ; à qualifier : < 7 h et sans code",
+  "f": "liste = lots de la période ; heures rémunérées = 0 si la journée est notée absente ; présent : heures rémunérées > 0 ; absent : = 0 ; à qualifier : < 7 h et sans code",
   "e": "Journée à 0 h avec le code 100 : présente dans « Absent » et dans « Avec une absence saisie ».",
   "v": "lots.nombre_horaires_remuneration, absence_id ; types_absences.code, libelle",
   "fmt": "Liste",

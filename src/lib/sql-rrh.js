@@ -142,8 +142,8 @@ with cdi as (
   order by c.utilisateur_id, c.date_debut desc)
 select cdi.utilisateur_id, m.code_mission as mission, min(l.date) as debut, max(l.date) as fin,
        count(*) as nb_lots,
-       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) = 0 and t.code is not null and t.code not in ${CODES_ABSENCE_IGNORES}) as nb_absences,
-       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) = 0 and t.code in ${CODES_ABSENCE_IGNORES}) as nb_ignorees,
+       count(*) filter (where (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and t.code is not null and t.code not in ${CODES_ABSENCE_IGNORES}) as nb_absences,
+       count(*) filter (where (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and t.code in ${CODES_ABSENCE_IGNORES}) as nb_ignorees,
        round(sum(case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_rue,0) else 0 end)::numeric,1) as heures_rue
 from cdi
 join lots l on l.utilisateur_id = cdi.utilisateur_id and l.date >= cdi.entree and l.date <= '${au}'
@@ -182,7 +182,8 @@ order by 2`,
 }
 
 // ---------- 1.5 Absences ----------
-// Absence = lot avec une absence saisie, ou lot dont les heures rémunérées sont < 7 h.
+// Absence = lot avec une absence saisie, ou lot dont les heures rémunérées sont < 7 h
+// (une journée « recruteur absent » compte 0 h rémunérée, cf. NOTE-INDICATEURS.md).
 // "Qualifiée" = un code d'absence est renseigné sur le lot.
 function absences(p) {
   const { du, au, f } = ctx(p);
@@ -193,15 +194,15 @@ left join absences a on a.id = l.absence_id
 left join types_absences t on t.id = a.type_absence_id
 where l.date between '${du}' and '${au}'
   and l.date < current_date -- la journée en cours n'est pas encore saisie
-  and (l.absence_id is not null or coalesce(l.nombre_horaires_remuneration,0) < 7) ${f.m}${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}`;
+  and (l.absence_id is not null or (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) < 7) ${f.m}${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}`;
   return {
     // Taux de présence / d'absence : mêmes définitions que /indicateurs (cf. NOTE-INDICATEURS.md)
     taux: `
 select m.code_mission as mission,
        count(*) as lots,
-       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) > 0) as presents,
-       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) = 0 and t.code in ${CODES_ABSENCE_IGNORES}) as ignorees,
-       count(*) filter (where coalesce(l.nombre_horaires_remuneration,0) = 0 and t.code is not null and t.code not in ${CODES_ABSENCE_IGNORES}) as absences
+       count(*) filter (where (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) > 0) as presents,
+       count(*) filter (where (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and t.code in ${CODES_ABSENCE_IGNORES}) as ignorees,
+       count(*) filter (where (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and t.code is not null and t.code not in ${CODES_ABSENCE_IGNORES}) as absences
 from lots l
 join missions m on m.id = l.mission_id
 left join absences a on a.id = l.absence_id
@@ -219,7 +220,7 @@ group by 1,2,3,4,5 order by 2 desc, 6 desc`,
     liste: `
 select l.id as lot_id, l.date, l.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission,
        t.code, t.libelle, (l.absence_id is not null) as qualifiee,
-       round(coalesce(a.duree_en_minutes,0)/60.0,1) as heures_absence, coalesce(l.nombre_horaires_remuneration,0) as heures_remunerees
+       round(coalesce(a.duree_en_minutes,0)/60.0,1) as heures_absence, (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) as heures_remunerees
 from lots l
 join missions m on m.id = l.mission_id
 left join absences a on a.id = l.absence_id
@@ -283,7 +284,8 @@ order by ep.created_at desc limit 2000`,
 }
 
 // ---------- Titres-restaurant ----------
-// Droit = journée complète (horaires rémunérés matin ET après-midi) sans absence. Règle à valider par RH.
+// Droit = journée complète (horaires rémunérés matin ET après-midi) sans absence, hors journée « recruteur absent »
+// (presence_recruteur = faux : 0 h rémunérée, cf. NOTE-INDICATEURS.md). Règle à valider par RH.
 function titres(p) {
   const { du, au, f } = ctx(p);
   const full = `
@@ -292,7 +294,7 @@ with elig as (
          l.horaires_remuneration_matin_debut as m1, l.horaires_remuneration_matin_fin as m2,
          l.horaires_remuneration_apres_midi_debut as a1, l.horaires_remuneration_apres_midi_fin as a2
   from lots l
-  where l.date between '${du}' and '${au}' and l.absence_id is null
+  where l.date between '${du}' and '${au}' and l.absence_id is null and l.presence_recruteur is distinct from false
     and l.horaires_remuneration_matin_debut is not null and l.horaires_remuneration_apres_midi_debut is not null${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}),
 att as (
   select t.utilisateur_id, t.date_lot, t.created_at,
