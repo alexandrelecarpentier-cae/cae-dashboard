@@ -85,16 +85,15 @@ function buildMissionsDataQuery(rmId, clientId, dateRange, missionId) {
   ${missionScopeCTE(rmId, clientId, dateRange, missionId)}
 ),
 lots_mission AS (
-  SELECT l.id, l.mission_id, l.utilisateur_id, l.date,
+  SELECT l.id, l.mission_id, l.utilisateur_id, l.date, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) AS complet,
     case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end AS heures_rue,
     CASE WHEN (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0 THEN l.nombre_horaires_remuneration ELSE 0 END AS heures_rem
   FROM lots l
   WHERE l.mission_id IN (SELECT id FROM filtered_missions)
-    AND (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
     ${dateFilter}
 ),
 dons_mission AS (
-  SELECT d.id, d.statut, d.montant, d.lot_id, d.created_at, lm.mission_id,
+  SELECT d.id, d.statut, d.montant, d.lot_id, d.created_at, lm.mission_id, lm.complet,
     CAST((CAST(d.created_at AS DATE) - CAST(dn.date_de_naissance AS DATE)) AS DOUBLE PRECISION) / 365.25 AS age
   FROM dons d JOIN lots_mission lm ON lm.id = d.lot_id
   LEFT JOIN donateurs dn ON dn.id = d.donateur_id
@@ -109,13 +108,14 @@ cumul AS (
 ),
 agg AS (
   SELECT mission_id, count(DISTINCT utilisateur_id) AS nb_rd,
-    sum(heures_rue) AS heures_rue, sum(heures_rem) AS heures_rem
+    sum(heures_rue) FILTER (WHERE complet) AS heures_rue, sum(heures_rem) FILTER (WHERE complet) AS heures_rem
   FROM lots_mission GROUP BY mission_id
 ),
 dons_agg AS (
   SELECT mission_id,
     count(DISTINCT id) FILTER (WHERE statut IN ('nouveau','en_attente','transmis','incomplet','annule')) AS bs_rue,
     count(DISTINCT id) FILTER (WHERE statut IN ('nouveau','en_attente','transmis')) AS bs_reel,
+    count(DISTINCT id) FILTER (WHERE statut IN ('nouveau','en_attente','transmis') AND complet) AS bs_reel_complet,
     count(DISTINCT id) FILTER (WHERE statut = 'incomplet') AS bs_incomplets,
     count(DISTINCT id) FILTER (WHERE statut = 'annule') AS bs_annules,
     avg(montant) FILTER (WHERE statut IN ('nouveau','en_attente','transmis')) AS don_moyen,
@@ -138,7 +138,7 @@ mission_rows AS (
     coalesce(da.bs_incomplets, 0) AS bs_incomplets,
     coalesce(da.bs_annules, 0) AS bs_annules,
     round((100.0 * da.bs_reel / NULLIF(da.bs_rue, 0))::numeric, 1) AS tx_transfo,
-    round((da.bs_reel::numeric / NULLIF(a.heures_rue, 0))::numeric, 3) AS taux_reel,
+    round((da.bs_reel_complet::numeric / NULLIF(a.heures_rue, 0))::numeric, 3) AS taux_reel,
     round(da.don_moyen::numeric, 2) AS don_moyen,
     round(da.age_median::numeric, 1) AS age_median,
     round((100.0 * da.nb_moins_25 / NULLIF(da.nb_dons_avec_naissance, 0))::numeric, 1) AS pct_moins_25,
@@ -151,13 +151,14 @@ mission_rows AS (
   LEFT JOIN cumul cu ON cu.mission_id = fm.id
 ),
 total_agg AS (
-  SELECT sum(heures_rue) AS heures_rue, sum(heures_rem) AS heures_rem, count(DISTINCT utilisateur_id) AS nb_rd
+  SELECT sum(heures_rue) FILTER (WHERE complet) AS heures_rue, sum(heures_rem) FILTER (WHERE complet) AS heures_rem, count(DISTINCT utilisateur_id) AS nb_rd
   FROM lots_mission
 ),
 total_dons AS (
   SELECT
     count(DISTINCT id) FILTER (WHERE statut IN ('nouveau','en_attente','transmis','incomplet','annule')) AS bs_rue,
     count(DISTINCT id) FILTER (WHERE statut IN ('nouveau','en_attente','transmis')) AS bs_reel,
+    count(DISTINCT id) FILTER (WHERE statut IN ('nouveau','en_attente','transmis') AND complet) AS bs_reel_complet,
     count(DISTINCT id) FILTER (WHERE statut = 'incomplet') AS bs_incomplets,
     count(DISTINCT id) FILTER (WHERE statut = 'annule') AS bs_annules,
     avg(montant) FILTER (WHERE statut IN ('nouveau','en_attente','transmis')) AS don_moyen,
@@ -188,7 +189,7 @@ total_row AS (
     coalesce(td.bs_incomplets, 0) AS bs_incomplets,
     coalesce(td.bs_annules, 0) AS bs_annules,
     round((100.0 * td.bs_reel / NULLIF(td.bs_rue, 0))::numeric, 1) AS tx_transfo,
-    round((td.bs_reel::numeric / NULLIF(ta.heures_rue, 0))::numeric, 3) AS taux_reel,
+    round((td.bs_reel_complet::numeric / NULLIF(ta.heures_rue, 0))::numeric, 3) AS taux_reel,
     round(td.don_moyen::numeric, 2) AS don_moyen,
     round(td.age_median::numeric, 1) AS age_median,
     round((100.0 * td.nb_moins_25 / NULLIF(td.nb_dons_avec_naissance, 0))::numeric, 1) AS pct_moins_25,

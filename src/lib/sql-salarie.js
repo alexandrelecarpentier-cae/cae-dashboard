@@ -85,15 +85,13 @@ order by m.date_debut desc nulls last;`;
 function buildPerformanceParMissionQuery(id_utilisateur) {
   return `with u as (select '${id_utilisateur}'::uuid as id),
 lots_u as (
-  select l.id, l.mission_id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration, l.heures_remuneration_completes, ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and coalesce(ta.code in ${CODES_ABSENCE_IGNORES}, false)) as absence_ignoree, (ta.code is not null) as a_code_absence
+  select l.id, l.mission_id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration, l.heures_remuneration_completes, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet, ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and coalesce(ta.code in ${CODES_ABSENCE_IGNORES}, false)) as absence_ignoree, (ta.code is not null) as a_code_absence
   from lots l
   join u on l.utilisateur_id = u.id
   join missions m on m.id = l.mission_id
   left join absences ab on ab.id = l.absence_id
   left join types_absences ta on ta.id = ab.type_absence_id
   where l.date <= CURRENT_DATE
-    -- heures non complétées : ignorées le jour même (encore saisissables), prises en compte dès le lendemain (valeur saisie, 0 si jamais complétées)
-    and (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
     ${excludeClientsClause('m')} -- lots futurs (pré-créés) exclus
 ),
 heures as (
@@ -108,7 +106,8 @@ heures as (
     count(*) as nb_lots,
     count(*) filter (where not absence_ignoree) as jours_retenus,
     count(*) filter (where not absence_ignoree and a_code_absence and coalesce(nombre_horaires_remuneration, 0) = 0) as jours_absence
-  from lots_u group by 1
+  -- heures non complétées : journée ignorée le jour même (encore saisissable), prise en compte dès le lendemain ; ses BS comptent dès le jour même (dons_u)
+  from lots_u where complet group by 1
 ),
 dons_u as (
   -- don_moyen se calcule sur tous les dons valides de la mission, qu'on
@@ -120,6 +119,7 @@ dons_u as (
   -- don_moyen reste calculé.
   select l.mission_id,
     count(distinct d.id) as bs_reel,
+    count(distinct d.id) filter (where l.complet) as bs_reel_complet,
     count(distinct d.id) filter (where don.date_de_naissance is not null) as nb_dons_avec_naissance,
     avg(d.montant) as don_moyen,
     count(distinct d.id) filter (where (d.created_at::date - don.date_de_naissance) / 365.25 < 25) as nb_dons_moins_25,
@@ -134,13 +134,13 @@ dons_u as (
   left join donateurs don on don.id = d.donateur_id
   group by 1
 )
-select h.mission_id,
+select coalesce(h.mission_id, d.mission_id) as mission_id,
   coalesce(d.bs_reel,0) as bs_reel,
   coalesce(h.heures_rue,0) as heures_rue,
   coalesce(h.heures_remuneration,0) as heures_remuneration,
   h.nb_lots,
   case when h.jours_retenus > 0 then h.jours_absence::float / h.jours_retenus else null end as taux_absence,
-  case when coalesce(h.heures_rue,0) > 0 then coalesce(d.bs_reel,0)::float / h.heures_rue else null end as taux_reel,
+  case when coalesce(h.heures_rue,0) > 0 then coalesce(d.bs_reel_complet,0)::float / h.heures_rue else null end as taux_reel,
   case when coalesce(h.heures_remuneration,0) > 0 then coalesce(h.heures_rue,0)::float / h.heures_remuneration else null end as ratio_h,
   d.don_moyen,
   d.age_median,
@@ -152,7 +152,7 @@ select h.mission_id,
     then d.don_moyen * (1 - coalesce(d.nb_dons_moins_25,0)::float / d.nb_dons_avec_naissance)
     else null end as score_qualite
 from heures h
-left join dons_u d on d.mission_id = h.mission_id;`;
+full join dons_u d on d.mission_id = h.mission_id;`;
 }
 
 // Résumé global (toutes missions confondues) : ancienneté (première/dernière
@@ -167,15 +167,13 @@ ms as (
   select l.mission_id from lots l join u on l.utilisateur_id = u.id
 ),
 lots_u as (
-  select l.id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration, l.heures_remuneration_completes, ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and coalesce(ta.code in ${CODES_ABSENCE_IGNORES}, false)) as absence_ignoree, (ta.code is not null) as a_code_absence
+  select l.id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration, l.heures_remuneration_completes, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet, ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0 and coalesce(ta.code in ${CODES_ABSENCE_IGNORES}, false)) as absence_ignoree, (ta.code is not null) as a_code_absence
   from lots l
   join u on l.utilisateur_id = u.id
   join missions m on m.id = l.mission_id
   left join absences ab on ab.id = l.absence_id
   left join types_absences ta on ta.id = ab.type_absence_id
   where l.date <= CURRENT_DATE
-    -- heures non complétées : ignorées le jour même (encore saisissables), prises en compte dès le lendemain (valeur saisie, 0 si jamais complétées)
-    and (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
     ${excludeClientsClause('m')} -- lots futurs (pré-créés) exclus
 ),
 heures as (
@@ -188,7 +186,7 @@ heures as (
     count(*) as nb_lots_total,
     count(*) filter (where not absence_ignoree) as jours_retenus_total,
     count(*) filter (where not absence_ignoree and a_code_absence and coalesce(nombre_horaires_remuneration, 0) = 0) as jours_absence_total
-  from lots_u
+  from lots_u where complet
 ),
 dons_u as (
   -- âge médian et genre globaux : mêmes définitions que par mission

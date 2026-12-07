@@ -349,7 +349,7 @@ function P0(v){return pct(v,0);} function P1(v){return pct(v,1);}
 function z(rows){ return rows.map(function(r){ r.gt=0; return r; }); }
 
 var K = {
-  taux_reel: function(r){return div(r.bs_reel,r.heures_rue);},
+  taux_reel: function(r){return div(r.bs_reel_complet!=null?r.bs_reel_complet:r.bs_reel,r.heures_rue);},
   transfo: function(r){return div(r.bs_reel,r.bs_rue);},
   don_moyen: function(r){return div(r.montant_valide,r.bs_reel);},
   age_moyen: function(r){return div(r.somme_age,r.nb_age);},
@@ -362,8 +362,8 @@ var K = {
   absenteisme: function(r){ var a=num(r.jours_absence_hors_am), p=num(r.jours_presents); if(a==null||p==null) return null; var d=a+p; return d? a/d : null; },
   presence_rd: function(r){return div(r.rd_presents,r.rd_attendus);},
   completion: function(r){return div(r.lots_emplacement,r.nb_lots);},
-  bs_jour: function(r){return div(r.bs_reel,r.nb_jours_activite);},
-  taux_paye: function(r){return div(r.bs_reel,r.heures_rem);},
+  bs_jour: function(r){return div(r.bs_reel_complet!=null?r.bs_reel_complet:r.bs_reel,r.nb_jours_activite);},
+  taux_paye: function(r){return div(r.bs_reel_complet!=null?r.bs_reel_complet:r.bs_reel,r.heures_rem);},
   abs_total: function(r){return div(r.jours_absence_total,r.nb_lots);},
   h_contrat: function(r){var n=num(r.nb_lots); return n==null?null:n*7;},
   fpe: function(r){return div(r.nb_fpe,r.nb_contrats);}

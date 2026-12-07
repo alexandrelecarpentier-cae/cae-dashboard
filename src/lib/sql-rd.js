@@ -54,33 +54,37 @@ order by nom;`;
 // auparavant appelé "taux_absence" alors que la formule mesure l'inverse
 // (plus la valeur est haute, moins la personne est absente) — corrigé le
 // 9/2026 suite à un signalement..
+// BS du jour : les dons d'une journée dont les heures ne sont pas encore
+// déclarées (heures_remuneration_completes = false, jour même) comptent dans
+// les BS ; seuls les heures, jours et le taux réel (BS ÷ heures de rue, sur
+// les seules journées complètes) les ignorent jusqu'au lendemain.
 function buildRdTableQuery(id_mission, dateRange) {
   const dateFilter = dateFilterClause('l.date', dateRange);
   return `WITH lots_mission AS (
-  SELECT l.id, l.utilisateur_id, l.date, ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0) AS present, l.absence_id,
+  SELECT l.id, l.utilisateur_id, l.date, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) AS complet, ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0) AS present, l.absence_id,
     case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end AS heures_rue,
     CASE WHEN (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0 THEN l.nombre_horaires_remuneration ELSE 0 END AS heures_rem
   FROM lots l WHERE l.mission_id = '${id_mission}'
-    AND (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
     ${dateFilter}
 ),
 dons_mission AS (
-  SELECT d.id, d.statut, d.montant, d.lot_id, d.created_at, lm.utilisateur_id,
+  SELECT d.id, d.statut, d.montant, d.lot_id, d.created_at, lm.utilisateur_id, lm.complet,
     CAST((CAST(d.created_at AS DATE) - CAST(dn.date_de_naissance AS DATE)) AS DOUBLE PRECISION) / 365.25 AS age
   FROM dons d JOIN lots_mission lm ON lm.id = d.lot_id
   LEFT JOIN donateurs dn ON dn.id = d.donateur_id
 ),
 agg AS (
-  SELECT lm.utilisateur_id, count(DISTINCT lm.id) AS nb_jours,
-    sum(CASE WHEN lm.present THEN 1 ELSE 0 END) AS jours_presence,
-    sum(CASE WHEN NOT lm.present THEN 1 ELSE 0 END) AS jours_absence,
-    sum(lm.heures_rue) AS heures_rue, sum(lm.heures_rem) AS heures_rem
+  SELECT lm.utilisateur_id, count(DISTINCT lm.id) FILTER (WHERE lm.complet) AS nb_jours,
+    sum(CASE WHEN lm.present THEN 1 ELSE 0 END) FILTER (WHERE lm.complet) AS jours_presence,
+    sum(CASE WHEN NOT lm.present THEN 1 ELSE 0 END) FILTER (WHERE lm.complet) AS jours_absence,
+    sum(lm.heures_rue) FILTER (WHERE lm.complet) AS heures_rue, sum(lm.heures_rem) FILTER (WHERE lm.complet) AS heures_rem
   FROM lots_mission lm GROUP BY lm.utilisateur_id
 ),
 dons_agg AS (
   SELECT utilisateur_id,
     count(DISTINCT id) FILTER (WHERE statut IN ${STATUTS_RUE}) AS bs_rue,
     count(DISTINCT id) FILTER (WHERE statut IN ${STATUTS_VALIDES}) AS bs_reel,
+    count(DISTINCT id) FILTER (WHERE statut IN ${STATUTS_VALIDES} AND complet) AS bs_reel_complet,
     count(DISTINCT id) FILTER (WHERE statut = 'incomplet') AS bs_incomplets,
     count(DISTINCT id) FILTER (WHERE statut = 'annule') AS bs_annules,
     avg(montant) FILTER (WHERE statut IN ${STATUTS_VALIDES}) AS don_moyen,
@@ -113,7 +117,7 @@ rd_rows AS (
     da.bs_incomplets AS bs_incomplets,
     da.bs_annules AS bs_annules,
     round((100.0 * da.bs_reel / NULLIF(da.bs_rue, 0))::numeric, 1) AS tx_transfo,
-    round((da.bs_reel::numeric / NULLIF(a.heures_rue, 0))::numeric, 3) AS taux_reel,
+    round((da.bs_reel_complet::numeric / NULLIF(a.heures_rue, 0))::numeric, 3) AS taux_reel,
     round(da.don_moyen::numeric, 2) AS don_moyen,
     round(da.age_median::numeric, 1) AS age_median,
     round((100.0 * da.nb_moins_25 / NULLIF(da.nb_dons_avec_naissance, 0))::numeric, 1) AS pct_moins_25,
@@ -133,12 +137,13 @@ total_agg AS (
   SELECT count(*) AS nb_lots, sum(heures_rue) AS heures_rue, sum(heures_rem) AS heures_rem,
     sum(CASE WHEN present THEN 1 ELSE 0 END) AS jours_presence,
     sum(CASE WHEN NOT present THEN 1 ELSE 0 END) AS jours_absence
-  FROM lots_mission
+  FROM lots_mission WHERE complet
 ),
 total_dons AS (
   SELECT
     count(DISTINCT id) FILTER (WHERE statut IN ${STATUTS_RUE}) AS bs_rue,
     count(DISTINCT id) FILTER (WHERE statut IN ${STATUTS_VALIDES}) AS bs_reel,
+    count(DISTINCT id) FILTER (WHERE statut IN ${STATUTS_VALIDES} AND complet) AS bs_reel_complet,
     count(DISTINCT id) FILTER (WHERE statut = 'incomplet') AS bs_incomplets,
     count(DISTINCT id) FILTER (WHERE statut = 'annule') AS bs_annules,
     avg(montant) FILTER (WHERE statut IN ${STATUTS_VALIDES}) AS don_moyen,
@@ -155,7 +160,7 @@ total_row AS (
     td.bs_incomplets AS bs_incomplets,
     td.bs_annules AS bs_annules,
     round((100.0 * td.bs_reel / NULLIF(td.bs_rue, 0))::numeric, 1) AS tx_transfo,
-    round((td.bs_reel::numeric / NULLIF(ta.heures_rue, 0))::numeric, 3) AS taux_reel,
+    round((td.bs_reel_complet::numeric / NULLIF(ta.heures_rue, 0))::numeric, 3) AS taux_reel,
     round(td.don_moyen::numeric, 2) AS don_moyen,
     round(td.age_median::numeric, 1) AS age_median,
     round((100.0 * td.nb_moins_25 / NULLIF(td.nb_dons_avec_naissance, 0))::numeric, 1) AS pct_moins_25,

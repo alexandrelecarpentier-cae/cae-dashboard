@@ -186,6 +186,7 @@ lf AS (
     CASE WHEN l.presence_recruteur IS DISTINCT FROM false THEN l.nombre_horaires_rue ELSE 0 END AS hr,
     CASE WHEN (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0 THEN l.nombre_horaires_remuneration ELSE 0 END AS hrem,
     ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0) AS presente,
+    (coalesce(l.heures_remuneration_completes, true) OR l.date < CURRENT_DATE) AS complet,
     ta.code AS abs_code, ta.libelle AS abs_libelle,
     coalesce(cm.grade, cl.grade) AS grade_raw,
     mis.*
@@ -196,15 +197,18 @@ lf AS (
   LEFT JOIN absences ab ON ab.id = l.absence_id
   LEFT JOIN types_absences ta ON ta.id = ab.type_absence_id
   WHERE l.date <= CURRENT_DATE
-    AND (coalesce(l.heures_remuneration_completes, true) OR l.date < CURRENT_DATE)
 ),
-lx AS (
+-- lx_all : tous les lots (dons rattachés, y compris ceux du jour aux heures
+-- pas encore déclarées) ; lx : journées complètes seulement, pour les
+-- indicateurs de lots (heures, présence, absences...) — cf. NOTE-INDICATEURS.
+lx_all AS (
   SELECT t.*, (row_number() OVER (PARTITION BY t.mission_id ORDER BY t.jour, t.lot_id) = 1) AS prem FROM (
     SELECT lf.*, ${statutRd('lf.grade_raw')} AS statut_rd, ${timeDims('lf.jour', 'lf.jour_depart')},
       (NOT lf.presente AND coalesce(lf.abs_code IN ${CODES_ABSENCE_IGNORES}, false)) AS abs_ignoree
     FROM lf
   ) t ${filtersSql(p, 'lot')}
-)`;
+),
+lx AS (SELECT * FROM lx_all WHERE complet)`;
 }
 
 // Dons du périmètre : une ligne par don rattaché à un lot de lx.
@@ -216,9 +220,9 @@ dn_raw AS (
     dnr.civilite,
     CASE WHEN dnr.date_de_naissance IS NULL THEN NULL
       ELSE (d.created_at::date - dnr.date_de_naissance)::float / 365.25 END AS age,
-    lx.*
+    lx_all.*
   FROM dons d
-  JOIN lx ON lx.lot_id = d.lot_id
+  JOIN lx_all ON lx_all.lot_id = d.lot_id
   LEFT JOIN donateurs dnr ON dnr.id = d.donateur_id
   WHERE d.statut IN ${ALL5}
 ),
@@ -287,6 +291,7 @@ const LOT_METRICS = [
 const V = `statut IN ${VALID}`;
 const DON_METRICS = [
   ['bs_reel', `count(*) FILTER (WHERE ${V})`],
+  ['bs_reel_complet', `count(*) FILTER (WHERE ${V} AND complet)`],
   ['bs_rue', 'count(*)'],
   ['bs_incomplets', "count(*) FILTER (WHERE statut = 'incomplet')"],
   ['bs_annules', "count(*) FILTER (WHERE statut = 'annule')"],
@@ -439,7 +444,7 @@ lm AS (
     coalesce(sum(hr), 0) AS heures_rue, coalesce(sum(hrem), 0) AS heures_rem, count(DISTINCT jour) AS jours_activite
   FROM lx GROUP BY 1
 ),
-dm AS (SELECT mission_id, count(*) FILTER (WHERE ${V}) AS bs_reel, count(*) AS bs_rue,
+dm AS (SELECT mission_id, count(*) FILTER (WHERE ${V}) AS bs_reel, count(*) FILTER (WHERE ${V} AND complet) AS bs_reel_complet, count(*) AS bs_rue,
   coalesce(sum(montant) FILTER (WHERE ${V}), 0) AS montant_valide FROM dn GROUP BY 1),
 fp AS (
   SELECT c.mission_id, count(DISTINCT c.id) AS nb_contrats,
@@ -462,7 +467,7 @@ SELECT m.mission_id, m.mission, m.asso, m.ville, m.format_mission, m.type_missio
   m.jour_depart, m.jour_fin, m.objectif,
   lm.nb_lots, lm.nb_recruteurs, lm.nb_rd, lm.nb_rd_simple, lm.nb_rdc, lm.nb_rde, lm.nb_re, lm.jours_absence_total,
   coalesce(dm.montant_valide, 0) AS montant_valide, coalesce(fp.nb_contrats, 0) AS nb_contrats, coalesce(fp.nb_fpe, 0) AS nb_fpe, lm.heures_rue, lm.heures_rem, lm.jours_activite,
-  coalesce(dm.bs_reel, 0) AS bs_reel, coalesce(dm.bs_rue, 0) AS bs_rue, coalesce(cumul.bs_cumul, 0) AS bs_cumul,
+  coalesce(dm.bs_reel, 0) AS bs_reel, coalesce(dm.bs_reel_complet, 0) AS bs_reel_complet, coalesce(dm.bs_rue, 0) AS bs_rue, coalesce(cumul.bs_cumul, 0) AS bs_cumul,
   jt.jours_total, jt.jours_echus, (comp.derniere_arrivee - m.jour_depart) AS delai_completion
 FROM mis m
 JOIN lm ON lm.mission_id = m.mission_id
@@ -484,13 +489,13 @@ sl AS (
   FROM lx WHERE utilisateur_id IS NOT NULL GROUP BY 1, 2
 ),
 sd AS (
-  SELECT utilisateur_id, mission_id, count(*) FILTER (WHERE ${V}) AS bs_reel, count(*) AS bs_rue,
+  SELECT utilisateur_id, mission_id, count(*) FILTER (WHERE ${V}) AS bs_reel, count(*) FILTER (WHERE ${V} AND complet) AS bs_reel_complet, count(*) AS bs_rue,
     coalesce(sum(montant) FILTER (WHERE ${V}), 0) AS montant_valide
   FROM dn WHERE utilisateur_id IS NOT NULL GROUP BY 1, 2
 )
 SELECT trim(coalesce(uip.prenom, '') || ' ' || upper(coalesce(uip.nom, ''))) AS salarie, sl.mission, sl.asso, sl.statut_rd,
   sl.jours_presence, sl.heures_rem, sl.heures_rue,
-  coalesce(sd.bs_reel, 0) AS bs_reel, coalesce(sd.bs_rue, 0) AS bs_rue, coalesce(sd.montant_valide, 0) AS montant_valide
+  coalesce(sd.bs_reel, 0) AS bs_reel, coalesce(sd.bs_reel_complet, 0) AS bs_reel_complet, coalesce(sd.bs_rue, 0) AS bs_rue, coalesce(sd.montant_valide, 0) AS montant_valide
 FROM sl
 LEFT JOIN sd ON sd.utilisateur_id = sl.utilisateur_id AND sd.mission_id = sl.mission_id
 LEFT JOIN utilisateur_informations_personnelles uip ON uip.utilisateur_id = sl.utilisateur_id

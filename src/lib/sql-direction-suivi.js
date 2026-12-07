@@ -51,13 +51,13 @@ function parisTrunc(col, grain) {
 function lotStatsCte(p, withAges = false) {
   return `with lf as (
   select l.id, l.date, l.mission_id, l.utilisateur_id, m.client_id,
+    (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet,
     case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as hr,
     case when (case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) <> 0 then l.nombre_horaires_remuneration end as hrem,
     ((case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end) = 0) as absent
   from lots l
   join missions m on m.id = l.mission_id
   where ${lotsWhere(p)}
-    and (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
     ${excludeClientsClause('m')}
 ),
 dl as (
@@ -88,16 +88,19 @@ ages as (
 // nb_jours = nb de lots (jour-recruteur), taux_reel = BS réel / heures de rue,
 // ratio_h = heures de rue / heures rémunérées, don_moyen = montant moyen,
 // pct_absence = lots sans heures rémunérées / lots.
-const METRICS = `count(*) as nb_jours,
+// Journée du jour aux heures non déclarées (complet = faux) : ses BS comptent,
+// mais elle est ignorée pour les jours, heures, absences et le taux réel
+// jusqu'au lendemain (cf. NOTE-INDICATEURS.md).
+const METRICS = `count(*) filter (where ls.complet) as nb_jours,
   count(distinct ls.mission_id) as nb_missions,
   count(distinct ls.utilisateur_id) as nb_rd,
-  coalesce(sum(ls.hr), 0) as heures_rue,
-  coalesce(sum(ls.hrem), 0) as heures_rem,
+  coalesce(sum(ls.hr) filter (where ls.complet), 0) as heures_rue,
+  coalesce(sum(ls.hrem) filter (where ls.complet), 0) as heures_rem,
   sum(ls.bs) as bs_reel,
-  case when sum(ls.hr) > 0 then sum(ls.bs)::float / sum(ls.hr) end as taux_reel,
-  case when sum(ls.hrem) > 0 then sum(ls.hr)::float / sum(ls.hrem) end as ratio_h,
+  case when sum(ls.hr) filter (where ls.complet) > 0 then (sum(ls.bs) filter (where ls.complet))::float / sum(ls.hr) filter (where ls.complet) end as taux_reel,
+  case when sum(ls.hrem) filter (where ls.complet) > 0 then (sum(ls.hr) filter (where ls.complet))::float / sum(ls.hrem) filter (where ls.complet) end as ratio_h,
   case when sum(ls.bs) > 0 then sum(ls.mt)::float / sum(ls.bs) end as don_moyen,
-  case when count(*) > 0 then sum(ls.absent::int)::float / count(*) end as pct_absence`;
+  case when count(*) filter (where ls.complet) > 0 then (sum(ls.absent::int) filter (where ls.complet))::float / count(*) filter (where ls.complet) end as pct_absence`;
 
 export function buildKpisQuery(p) {
   return `${lotStatsCte(p)}
@@ -145,7 +148,7 @@ left join utilisateur_informations_personnelles uip on uip.utilisateur_id = ls.u
 left join ages a on a.utilisateur_id = ls.utilisateur_id
 where ls.utilisateur_id is not null
 group by ls.utilisateur_id, uip.prenom, uip.nom, a.age_median
-order by sum(ls.bs) desc, sum(ls.hr) desc nulls last
+order by sum(ls.bs) desc, sum(ls.hr) filter (where ls.complet) desc nulls last
 limit 500;`;
 }
 

@@ -26,18 +26,23 @@ function filtersClause(p) {
 // CTE de base : lots filtrés + dons valides associés + éclatement des
 // jours de présence/absence (avec motif d'absence, pour l'absentéisme).
 function baseCte(p) {
-  return `with lots_f as (
-  select l.id, l.mission_id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration, l.absence_id
+  return `with lots_all as (
+  select l.id, l.mission_id, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration, l.absence_id
   from lots l
   join missions m on m.id = l.mission_id
   where ${filtersClause(p)}
-    and (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE)
     ${excludeClientsClause('m')}
 ),
+-- Journée du jour aux heures non déclarées : ses BS comptent (dons_f),
+-- mais elle est ignorée pour les heures, lots, absences et le taux réel
+-- jusqu'au lendemain (lots_f = journées complètes).
+lots_f as (
+  select * from lots_all where complet
+),
 dons_f as (
-  select d.id, d.montant, d.lot_id, d.created_at, dn.date_de_naissance
+  select d.id, d.montant, d.lot_id, d.created_at, dn.date_de_naissance, l.complet
   from dons d
-  join lots_f l on l.id = d.lot_id
+  join lots_all l on l.id = d.lot_id
   left join donateurs dn on dn.id = d.donateur_id
   where d.statut in ${STATUTS_VALIDES}
 ),
@@ -74,7 +79,7 @@ select
   (select sum(nombre_horaires_remuneration) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) from lots_f) as heures_remuneration,
   (select count(distinct id) from dons_f) as bs_reel,
   case when (select sum(nombre_horaires_rue) from lots_f) > 0
-    then (select count(distinct id) from dons_f)::float / (select sum(nombre_horaires_rue) from lots_f)
+    then (select count(distinct id) from dons_f where complet)::float / (select sum(nombre_horaires_rue) from lots_f)
     else null end as taux_reel,
   case when (select sum(nombre_horaires_remuneration) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) from lots_f) > 0
     then (select sum(nombre_horaires_rue) from lots_f)::float / (select sum(nombre_horaires_remuneration) filter (where coalesce(nombre_horaires_remuneration, 0) <> 0) from lots_f)

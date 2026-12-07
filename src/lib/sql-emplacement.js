@@ -30,13 +30,13 @@ where id = '${id_emplacement}';`;
 function buildMissionsQuery(id_emplacement, dateRange) {
   return `with e as (select '${id_emplacement}'::uuid as id),
 lots_e as (
-  select l.id, l.mission_id, l.date, l.utilisateur_id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
+  select l.id, l.mission_id, l.date, l.utilisateur_id, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
   from lots l join e on l.emplacement_id = e.id
-  where (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) ${dateClause(dateRange)}
+  where true ${dateClause(dateRange)}
 ),
 jours_mission as (
   select mission_id, date,
-    sum(nombre_horaires_rue) as heures_rue_jour,
+    sum(nombre_horaires_rue) filter (where complet) as heures_rue_jour,
     count(distinct utilisateur_id) as nb_recruteurs_jour
   from lots_e
   group by 1,2
@@ -52,21 +52,21 @@ par_mission as (
   group by 1
 ),
 dons_mission as (
-  select l.mission_id, count(distinct d.id) as bs_reel, avg(d.montant) as don_moyen
+  select l.mission_id, count(distinct d.id) as bs_reel, count(distinct d.id) filter (where l.complet) as bs_reel_complet, avg(d.montant) as don_moyen
   from lots_e l join dons d on d.lot_id = l.id and d.statut in ${STATUTS_VALIDES}
   group by 1
 ),
 -- Mission entière (tous lots, tous emplacements) : même calcul que /mission.
 lots_m as (
-  select l.id, l.mission_id,
+  select l.id, l.mission_id, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet,
     case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue
   from lots l
   where l.mission_id in (select mission_id from par_mission)
-    and (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) ${dateClause(dateRange)}
+    ${dateClause(dateRange)}
 ),
-heures_m as (select mission_id, sum(nombre_horaires_rue) as heures_rue_mission from lots_m group by 1),
+heures_m as (select mission_id, sum(nombre_horaires_rue) filter (where complet) as heures_rue_mission from lots_m group by 1),
 dons_m as (
-  select l.mission_id, count(distinct d.id) as bs_reel_mission
+  select l.mission_id, count(distinct d.id) as bs_reel_mission, count(distinct d.id) filter (where l.complet) as bs_reel_mission_complet
   from lots_m l join dons d on d.lot_id = l.id and d.statut in ${STATUTS_VALIDES}
   group by 1
 )
@@ -75,9 +75,9 @@ select m.id as mission_id, m.code_mission, m.code_mission_client, m.statut_missi
   pm.recruteurs_moyen_jour,
   coalesce(dm.bs_reel,0) as bs_reel,
   dm.don_moyen,
-  case when coalesce(pm.heures_rue,0) > 0 then coalesce(dm.bs_reel,0)::float / pm.heures_rue else null end as taux_reel,
+  case when coalesce(pm.heures_rue,0) > 0 then coalesce(dm.bs_reel_complet,0)::float / pm.heures_rue else null end as taux_reel,
   hm.heures_rue_mission, coalesce(dmm.bs_reel_mission,0) as bs_reel_mission,
-  case when coalesce(hm.heures_rue_mission,0) > 0 then coalesce(dmm.bs_reel_mission,0)::float / hm.heures_rue_mission else null end as taux_reel_mission
+  case when coalesce(hm.heures_rue_mission,0) > 0 then coalesce(dmm.bs_reel_mission_complet,0)::float / hm.heures_rue_mission else null end as taux_reel_mission
 from par_mission pm
 left join heures_m hm on hm.mission_id = pm.mission_id
 left join dons_m dmm on dmm.mission_id = pm.mission_id
@@ -99,34 +99,35 @@ order by pm.derniere_date desc;`;
 function globalDaysCtePrefix(id_emplacement, dateRange) {
   return `with e as (select '${id_emplacement}'::uuid as id),
 lots_e as (
-  select l.id, l.mission_id, l.date, l.utilisateur_id, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
+  select l.id, l.mission_id, l.date, l.utilisateur_id, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
   from lots l
   join e on l.emplacement_id = e.id
   join missions m on m.id = l.mission_id
-  where (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) ${excludeClientsClause('m')} ${dateClause(dateRange)}
+  where true ${excludeClientsClause('m')} ${dateClause(dateRange)}
 ),
 dons_e as (
-  select d.id, d.montant, l.date
+  select d.id, d.montant, l.date, l.complet
   from dons d
   join lots_e l on l.id = d.lot_id
   where d.statut in ${STATUTS_VALIDES}
 ),
 jours as (
   select l.date,
-    sum(l.nombre_horaires_rue) as heures_rue_jour,
+    sum(l.nombre_horaires_rue) filter (where l.complet) as heures_rue_jour,
     count(distinct l.utilisateur_id) as nb_recruteurs_jour
   from lots_e l
   group by 1
 ),
 dons_jour as (
-  select date, count(distinct id) as bs_reel_jour
+  select date, count(distinct id) as bs_reel_jour, count(distinct id) filter (where complet) as bs_reel_jour_complet
   from dons_e
   group by 1
 ),
 jours_full as (
   select j.date, j.heures_rue_jour, j.nb_recruteurs_jour,
     coalesce(dj.bs_reel_jour, 0) as bs_reel_jour,
-    case when coalesce(j.heures_rue_jour,0) > 0 then coalesce(dj.bs_reel_jour,0)::float / j.heures_rue_jour else null end as taux_reel_jour,
+    coalesce(dj.bs_reel_jour_complet, 0) as bs_reel_jour_complet,
+    case when coalesce(j.heures_rue_jour,0) > 0 then coalesce(dj.bs_reel_jour_complet,0)::float / j.heures_rue_jour else null end as taux_reel_jour,
     extract(isodow from j.date)::int as jour_semaine,
     extract(month from j.date)::int as mois
   from jours j
@@ -145,7 +146,7 @@ function buildGlobalStatsQuery(id_emplacement, dateRange) {
 select
   count(*) as nb_jours_total,
   avg(nb_recruteurs_jour) as recruteurs_moyen_jour,
-  case when coalesce(sum(heures_rue_jour),0) > 0 then sum(bs_reel_jour)::float / sum(heures_rue_jour) else null end as taux_reel_global,
+  case when coalesce(sum(heures_rue_jour),0) > 0 then sum(bs_reel_jour_complet)::float / sum(heures_rue_jour) else null end as taux_reel_global,
   (select avg(montant) from dons_e) as don_moyen_global
 from jours_full;`;
 }
@@ -160,7 +161,7 @@ function buildTauxParJourSemaineQuery(id_emplacement, dateRange) {
   return `${cte}
 select jour_semaine,
   sum(bs_reel_jour) as bs_reel, sum(heures_rue_jour) as heures_rue,
-  case when coalesce(sum(heures_rue_jour),0) > 0 then sum(bs_reel_jour)::float / sum(heures_rue_jour) else null end as taux_reel
+  case when coalesce(sum(heures_rue_jour),0) > 0 then sum(bs_reel_jour_complet)::float / sum(heures_rue_jour) else null end as taux_reel
 from jours_full
 group by 1
 order by 1;`;
@@ -174,7 +175,7 @@ function buildTauxParMoisQuery(id_emplacement, dateRange) {
   return `${cte}
 select mois,
   sum(bs_reel_jour) as bs_reel, sum(heures_rue_jour) as heures_rue,
-  case when coalesce(sum(heures_rue_jour),0) > 0 then sum(bs_reel_jour)::float / sum(heures_rue_jour) else null end as taux_reel
+  case when coalesce(sum(heures_rue_jour),0) > 0 then sum(bs_reel_jour_complet)::float / sum(heures_rue_jour) else null end as taux_reel
 from jours_full
 group by 1
 order by 1;`;
