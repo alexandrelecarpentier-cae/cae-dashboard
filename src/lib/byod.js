@@ -68,11 +68,13 @@ function parisDay(ts) {
 }
 
 export async function addPrimeByod(env, rows) {
-  if (!Array.isArray(rows) || !rows.length) return { rows, count: 0 };
+  const dbg = {};
+  if (!Array.isArray(rows) || !rows.length) return { rows, count: 0, dbg };
 
   // 1) début de la prime par salarié (uid CozApp)
   const uidToMat = await uidsByMatricule(env, rows);
   const charters = await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_CHARTES);
+  dbg.uids = uidToMat.size; dbg.chartes = charters.length; dbg.charte_ex = charters[0];
   const sig = new Map(); // uid -> jour de début (AAAA-MM-JJ)
   // une charte est signée à chaque mission : la prime court depuis la première charte acceptée
   // qui suit le dernier refus (une nouvelle charte acceptée ne remet pas le compteur à zéro)
@@ -90,12 +92,14 @@ export async function addPrimeByod(env, rows) {
     if (e.byod_preference === 'jamais') sig.delete(k);
     else if (e.byod_preference === 'toujours') sig.set(k, '1900-01-01');
   }
-  if (!sig.size) return { rows, count: 0 };
+  dbg.sig = sig.size; dbg.sig_ex = [...sig].slice(0, 3);
+  if (!sig.size) return { rows, count: 0, dbg };
   const matsPrime = new Set([...sig.keys()].map((u) => uidToMat.get(u)));
 
   // 2) mois couverts par l'export
   const yms = rows.map((r) => [parseInt(String(r && r.FILTRE_ANNEE).replace(/\D/g, ''), 10), parseInt(r && r.FILTRE_MOIS, 10)]).filter(([y, m]) => y && m);
-  if (!yms.length) return { rows, count: 0 };
+  dbg.yms = yms.length;
+  if (!yms.length) return { rows, count: 0, dbg };
   const keyOf = ([y, m]) => y * 12 + (m - 1);
   const kmin = Math.min(...yms.map(keyOf)), kmax = Math.max(...yms.map(keyOf)) + 1;
   const from = `${Math.floor(kmin / 12)}-${pad((kmin % 12) + 1)}-01`;
@@ -135,5 +139,6 @@ GROUP BY 1, 2, 3`;
     const v = round2(toNumber(r[COL]) + TAUX_JOUR * j);
     return { ...r, [COL]: typeof r[COL] === 'number' ? v : String(v) };
   });
-  return { rows: out, count };
+  dbg.jours = jours.size; dbg.jours_ex = [...jours].slice(0, 3); dbg.count = count; dbg.row_ex = rows[0] && { m: rows[0].Matricule, c: rows[0]['Codes analytiques'], mo: rows[0].FILTRE_MOIS, an: rows[0].FILTRE_ANNEE };
+  return { rows: out, count, dbg };
 }
