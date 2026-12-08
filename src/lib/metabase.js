@@ -58,6 +58,13 @@ export async function runQuery(env, sql) {
   return rows.map((row) => Object.fromEntries(cols.map((c, i) => [c, row[i]])));
 }
 
+// SQL natif sur une base Metabase précise (ignore le mode staging) — utilisé
+// pour lire la base « CozLab Production » (id 15), cf. byod.js.
+export const COZLAB_DATABASE_ID = 15;
+export async function runQueryOnDatabase(env, database, sql) {
+  return runQuery({ ...env, METABASE_DATABASE_ID: database }, sql);
+}
+
 // Interroge une question Metabase déjà construite par son ID (au lieu de SQL
 // natif) — utilisé pour la vue RM globale, qui reprend telle quelle la
 // question Metabase "Missions en cours" (id 514, toutes missions tous

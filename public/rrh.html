@@ -436,6 +436,7 @@ function mountPanel(box, cfg) {
     if (f.includes('nom') && v('nom')) q.push('nom=' + encodeURIComponent(v('nom')));
     if (f.includes('client') && v('client')) q.push('client=' + encodeURIComponent(v('client')));
     if (f.includes('tr') && ST['titres.tr']) q.push('tr=' + encodeURIComponent(ST['titres.tr']));
+    if (cfg.name === 'paie') q.push('src=rrh'); // Mutuelle CDI lue dans la table employees (CozLab), /rrh seulement
     return q.join('&');
   }
   function load() {

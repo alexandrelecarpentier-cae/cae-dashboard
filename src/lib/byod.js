@@ -1,0 +1,114 @@
+// ---------------------------------------------------------------
+// Prime BYOD dans l'export de paie (/api/rh-export?tab=paie, /rrh)
+// Règle (Alex, 12/2026) : charte BYOD acceptée => 15 € par mois au prorata
+// des jours travaillés, ajoutés à la colonne « Prime Exceptionnelle ».
+//   - jours travaillés = jours de mission avec recruteur présent et heures
+//     rémunérées > 0 (même définition que la carte 290), comptés à partir du
+//     jour de signature de la charte ;
+//   - forfait par jour travaillé : 15 € / 21 jours = 0,714… € par jour
+//     (TAUX_JOUR), sans plafond mensuel, arrondi à 2 décimales par ligne ;
+//   - calculé ligne par ligne : chaque mission reçoit sa part selon ses
+//     propres jours (mission 1 => jours 1, mission 2 => jours 2).
+//   - charte retenue = la plus récente du salarié ; si elle est « refuse »,
+//     pas de prime ;
+//   - réglage employees.byod_preference (CozLab) prioritaire : « toujours »
+//     = prime sur tous les jours travaillés, « jamais » = aucune prime.
+// Le choix accepte / refuse n'existe que dans la base « CozLab Production »
+// (db 15, table byod_charters) : la carte 290 (db 3) ne peut pas la lire,
+// d'où cet ajout côté Worker. Rapprochement par matricule.
+// ---------------------------------------------------------------
+import { runQueryOnDatabase, COZLAB_DATABASE_ID, DATABASE_ID } from './metabase.js';
+
+export const PRIME_BYOD = 15;
+export const JOURS_REFERENCE = 21;
+export const TAUX_JOUR = PRIME_BYOD / JOURS_REFERENCE;
+const COL = 'Prime Exceptionnelle';
+const RE_MAT = /^[0-9A-Za-z_-]{1,20}$/;
+
+const SQL_CHARTES = `
+SELECT e.matricule, b.choice, b.signed_at
+FROM byod_charters b
+JOIN employees e ON e.id = b.employee_id
+WHERE e.matricule IS NOT NULL AND b.signed_at IS NOT NULL
+ORDER BY e.matricule, b.signed_at`;
+
+const SQL_PREF = `SELECT matricule, byod_preference FROM employees WHERE matricule IS NOT NULL AND byod_preference IN ('toujours', 'jamais')`;
+
+const normMat = (m) => String(m ?? '').trim();
+const pad = (n) => String(n).padStart(2, '0');
+export const round2 = (x) => Math.round(x * 100) / 100;
+
+export function toNumber(v) {
+  if (v == null || v === '') return 0;
+  if (typeof v === 'number') return v;
+  let s = String(v).replace(/[\s  €]/g, '');
+  if (s.includes(',') && s.includes('.')) s = s.replace(/,/g, '');
+  else s = s.replace(',', '.');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+// Date (jour) de signature en heure de Paris, AAAA-MM-JJ
+function parisDay(ts) {
+  return new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts));
+}
+
+export async function addPrimeByod(env, rows) {
+  if (!Array.isArray(rows) || !rows.length) return { rows, count: 0 };
+
+  // 1) charte la plus récente de chaque salarié présent dans l'export
+  const mats = new Set(rows.map((r) => normMat(r && r.Matricule)).filter((m) => RE_MAT.test(m)));
+  const charters = await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_CHARTES);
+  const sig = new Map(); // matricule -> jour de signature (charte acceptée)
+  const last = new Map();
+  for (const c of charters) { const k = normMat(c.matricule); if (mats.has(k)) last.set(k, c); }
+  for (const [k, c] of last) if (c.choice === 'accepte') sig.set(k, parisDay(c.signed_at));
+  // réglage du salarié (employees.byod_preference) : « toujours » = prime sur tous les jours
+  // travaillés, même sans charte ; « jamais » = pas de prime ; vide = selon la charte
+  for (const e of await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_PREF)) {
+    const k = normMat(e.matricule);
+    if (!mats.has(k)) continue;
+    if (e.byod_preference === 'jamais') sig.delete(k);
+    else if (e.byod_preference === 'toujours') sig.set(k, '1900-01-01');
+  }
+  if (!sig.size) return { rows, count: 0 };
+
+  // 2) mois couverts par l'export
+  const yms = rows.map((r) => [parseInt(String(r && r.FILTRE_ANNEE).replace(/\D/g, ''), 10), parseInt(r && r.FILTRE_MOIS, 10)]).filter(([y, m]) => y && m);
+  if (!yms.length) return { rows, count: 0 };
+  const keyOf = ([y, m]) => y * 12 + (m - 1);
+  const kmin = Math.min(...yms.map(keyOf)), kmax = Math.max(...yms.map(keyOf)) + 1;
+  const from = `${Math.floor(kmin / 12)}-${pad((kmin % 12) + 1)}-01`;
+  const to = `${Math.floor(kmax / 12)}-${pad((kmax % 12) + 1)}-01`;
+
+  // 3) jours travaillés depuis la signature, par salarié / mission / mois (base Production)
+  // valeurs injectées : matricules filtrés par RE_MAT, dates générées ici (AAAA-MM-JJ)
+  const values = [...sig].map(([m, d]) => `('${m}', '${d}'::date)`).join(', ');
+  const sql = `
+WITH sig(matricule, d) AS (VALUES ${values})
+SELECT r.matricule, m.code_mission, TO_CHAR(l.date, 'YYYY-MM') AS ym, COUNT(DISTINCT l.date) AS jours
+FROM lots l
+JOIN utilisateur_informations_rh r ON r.utilisateur_id = l.utilisateur_id
+JOIN sig ON sig.matricule = r.matricule
+JOIN missions m ON m.id = l.mission_id
+WHERE l.date >= sig.d AND l.date >= '${from}' AND l.date < '${to}'
+  AND l.presence_recruteur = true AND l.nombre_horaires_remuneration > 0
+GROUP BY 1, 2, 3`;
+  const jours = new Map();
+  for (const j of await runQueryOnDatabase(env, DATABASE_ID, sql)) jours.set(`${normMat(j.matricule)}|${j.code_mission}|${j.ym}`, Number(j.jours) || 0);
+
+  // 4) forfait par jour travaillé, ligne par ligne (chaque mission selon ses jours)
+  let count = 0;
+  const out = rows.map((r) => {
+    const mat = normMat(r && r.Matricule);
+    if (!sig.has(mat)) return r;
+    const y = parseInt(String(r.FILTRE_ANNEE).replace(/\D/g, ''), 10), m = parseInt(r.FILTRE_MOIS, 10);
+    if (!y || !m) return r;
+    const j = jours.get(`${mat}|${r['Codes analytiques']}|${y}-${pad(m)}`) || 0;
+    if (!j) return r;
+    count++;
+    const v = round2(toNumber(r[COL]) + TAUX_JOUR * j);
+    return { ...r, [COL]: typeof r[COL] === 'number' ? v : String(v) };
+  });
+  return { rows: out, count };
+}

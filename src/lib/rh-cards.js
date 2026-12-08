@@ -9,6 +9,8 @@
 import { runDashcardQuery, fetchDashboardParamValues, requireConfig, jsonResponse } from './metabase.js';
 import { EXCLUDED_CLIENT_NAMES } from './excluded-clients.js';
 import { formatSilae, newSilaeContext, silaeNote } from './silae-format.js';
+import { addPrimeByod } from './byod.js';
+import { applyRrhCozlab } from './rrh-cozlab.js';
 
 // Filtres du dashboard 39 : id Metabase + type + forme de la valeur attendue.
 const FILTERS = {
@@ -144,6 +146,10 @@ async function handleRhCards(url, env, group) {
     }
     const first = await Promise.all(calls);
     indep.forEach(([c, i], k) => { results[i] = first[k]; raw[i] = applyPostFilters(dropExcludedClients(first[k]), url, post(c)); });
+    // Export de paie : +15 € de prime exceptionnelle si charte BYOD acceptée (cf. byod.js)
+    if (group === 'export' && tabKey === 'paie' && raw[0]) raw[0] = (await addPrimeByod(env, raw[0])).rows;
+    // /rrh seulement (src=rrh) : mutuelle et primes de mission lues dans CozLab (cf. rrh-cozlab.js)
+    if (group === 'export' && tabKey === 'paie' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await applyRrhCozlab(env, raw[0]);
     for (let i = 0; i < tab.cards.length; i++) {
       const c = tab.cards[i];
       if (!c.restrictTo) continue;
