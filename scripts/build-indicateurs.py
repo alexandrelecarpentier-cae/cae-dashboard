@@ -65,9 +65,9 @@ for c in table_rows(section('Exports')):
         exports.append({'x': inline(c[0]), 'c': inline(c[1]), 'f': inline(c[2]), 'fmt': '', 'e': ''})
 silae = (root / 'EXPORT-SILAE.md').read_text(encoding='utf-8')
 SILAE = [
-    ('Onglet « Export de paie » — carte Metabase 290', 'Export de paie — carte 290 (`/rrh`, `/rh-export`)'),
-    ('Onglet « Export de paie » — tableau « Absences (export paie 2) » — carte Metabase 540', 'Absences (feuille 2 de l\'export de paie) — carte 540 (`/rrh`, `/rh-export`)'),
-    ('Onglet « Export DPAE » — carte Metabase 384', 'Export DPAE — carte 384 (`/rrh`, `/rh-export`)'),
+    ('Onglet « Export de paie » — carte Metabase 290', 'Export de paie — carte 290 (`/rrh`, `/rh-export-silae`)'),
+    ('Onglet « Export de paie » — tableau « Absences (export paie 2) » — carte Metabase 540', 'Absences (feuille 2 de l\'export de paie) — carte 540 (`/rrh`, `/rh-export-silae`)'),
+    ('Onglet « Export DPAE » — carte Metabase 384', 'Export DPAE — carte 384 (`/rrh`, `/rh-export-silae`)'),
 ]
 for title, label in SILAE:
     m = re.search(r'^## ' + re.escape(title) + r'\n(.*?)(?=^## |\Z)', silae, re.S | re.M)

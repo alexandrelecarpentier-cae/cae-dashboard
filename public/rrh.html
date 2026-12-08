@@ -287,9 +287,9 @@ async function api(section) {
 }
 const truncNote = (j) => (j.truncated && j.truncated.length ? note('Affichage limité à 2 000 lignes : affinez la période ou la mission pour tout voir.', true) : '');
 
-// ---------- Tableaux du dashboard RH Metabase (id 39) : mêmes données, filtres et exports que /rh-suivi et /rh-export ----------
+// ---------- Tableaux du dashboard RH Metabase (id 39) : mêmes données, filtres et exports que /rh-suivi et /rh-export-silae ----------
 // Les données viennent des mêmes routes (/api/rh-suivi et /api/rh-export) : colonnes et valeurs identiques aux cartes du dashboard
-// (les valeurs de /rh-export sont au format Silae).
+// (les valeurs de /rh-export-silae sont au format Silae).
 const DATE_PRESETS = [['thismonth', 'Ce mois'], ['lastmonth', 'Mois dernier'], ['past7days', '7 derniers jours'], ['past30days', '30 derniers jours'], ['thisyear', 'Cette année'], ['', 'Toute la période']];
 const MAX_ROWS = 500;
 const FILTRES_NOMS = { date: 'date', code: 'code mission', nom: 'salarié', client: 'client', tr: 'TR' };
@@ -436,7 +436,7 @@ function mountPanel(box, cfg) {
     if (f.includes('nom') && v('nom')) q.push('nom=' + encodeURIComponent(v('nom')));
     if (f.includes('client') && v('client')) q.push('client=' + encodeURIComponent(v('client')));
     if (f.includes('tr') && ST['titres.tr']) q.push('tr=' + encodeURIComponent(ST['titres.tr']));
-    if (cfg.name === 'paie') q.push('src=rrh'); // Mutuelle CDI lue dans la table employees (CozLab), /rrh seulement
+    if (cfg.name === 'paie' || cfg.name === 'dpae') q.push('src=rrh'); // paie : données CozLab ; DPAE : valeurs de la carte 384 sans codes Silae (/rrh seulement)
     return q.join('&');
   }
   function load() {

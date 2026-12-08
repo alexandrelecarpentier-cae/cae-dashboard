@@ -97,7 +97,7 @@ export async function runCardQuery(env, cardId, missionId) {
 // Interroge une carte du dashboard Metabase "Dashboard RH" (id 39) en passant
 // par son dashcard, pour pouvoir appliquer les filtres du dashboard (date,
 // code mission, salarié, client, TR attribué) — utilisé par /rh-suivi et
-// /rh-export, qui reprennent le contenu de certains onglets de ce dashboard.
+// /rh-export-silae, qui reprennent le contenu de certains onglets de ce dashboard.
 // Comme pour runCardQuery : ces cartes sont liées à la base Production, le
 // mode staging (?staging=1) n'a aucun effet ici. L'endpoint /query/json n'est
 // pas plafonné à 2000 lignes (contrairement à l'affichage dans Metabase).

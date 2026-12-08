@@ -93,6 +93,10 @@ export default {
       const blocked = await guardDroits(request, env);
       if (blocked) return blocked;
     }
+    // /rh-export renommé en /rh-export-silae (08/12/2026) : les anciens liens sont redirigés
+    if (/^\/rh-export(\.html)?\/?$/i.test(url.pathname)) {
+      return Response.redirect(`${url.origin}/rh-export-silae${url.search}`, 301);
+    }
     const stagingDbId = resolveDatabaseId(url);
     if (stagingDbId) env = { ...env, METABASE_DATABASE_ID: stagingDbId };
     try {

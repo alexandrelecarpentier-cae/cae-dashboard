@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------
 // Export de paie sur /rrh uniquement (/api/rh-export?tab=paie&src=rrh) :
 // compléments lus dans la base « CozLab Production » (db 15). Règles
-// décidées par Alex (12/2026). /rh-export garde les valeurs de la carte 290.
+// décidées par Alex (12/2026). /rh-export-silae garde les valeurs de la carte 290.
 //
 // Rapprochement : employees.cozapp_uid = utilisateur_id et missions.cozapp_uid =
 // missions.id (Production) ; la ligne d'export est retrouvée par matricule + code mission.

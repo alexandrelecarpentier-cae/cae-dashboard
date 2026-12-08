@@ -164,9 +164,10 @@ async function handleRhCards(url, env, group) {
       const ids = new Set(src.map((r) => String(r[c.restrictTo.fromKey] ?? '').trim()));
       raw[i] = applyPostFilters(dropExcludedClients(res), url, post(c)).filter((r) => ids.has(String(r[c.restrictTo.key] ?? '').trim()));
     }
-    // /rh-export : valeurs converties au format Silae (cf. silae-format.js), après tous les filtres.
+    // /rh-export-silae : valeurs converties au format Silae (cf. silae-format.js), après tous les filtres.
     // l'onglet Export de paie reprend tel quel le format du dashboard Metabase (pas de conversion Silae)
-    const silae = group === 'export' && tabKey !== 'paie' ? newSilaeContext() : null;
+    // /rrh (src=rrh) : l'onglet DPAE garde les valeurs de la carte 384, sans codes Silae (08/12/2026)
+    const silae = group === 'export' && tabKey !== 'paie' && url.searchParams.get('src') !== 'rrh' ? newSilaeContext() : null;
     const tables = tab.cards.map((c, i) => {
       const rows = raw[i];
       return {

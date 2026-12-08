@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------
-// /rh-export — mise au format Silae (API REST Silae Paie, doc
+// /rh-export-silae — mise au format Silae (API REST Silae Paie, doc
 // https://silae-api.document360.io). Les colonnes restent celles des cartes
 // Metabase ; seules les VALEURS sont converties au format attendu par Silae
 // (dates AAAA-MM-JJ, nombres avec point, codes numériques…).

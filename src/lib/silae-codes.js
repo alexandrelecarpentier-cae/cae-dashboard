@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------
-// Table de correspondance CAE -> Silae pour l'export /rh-export.
+// Table de correspondance CAE -> Silae pour l'export /rh-export-silae.
 // Une valeur vide ('') = code Silae PAS ENCORE RENSEIGNÉ : l'export affiche
 // alors "A_MAPPER:<valeur CAE>" pour que l'oubli se voie (Silae refusera la
 // ligne au lieu d'enregistrer un mauvais code).

@@ -1,10 +1,10 @@
-# Export Silae — documentation de `/rh-export`
+# Export Silae — documentation de `/rh-export-silae`
 
 > Généré par `node scripts/generer-doc-silae.mjs` à partir de `src/lib/silae-format.js` et `src/lib/silae-codes.js`. Ne pas modifier à la main : modifier ces fichiers puis relancer le script.
 
 ## Principe
 
-- Les colonnes de `/rh-export` restent celles des cartes Metabase (deux colonnes ajoutées : « Période de paie » et « Date acompte » ; « Position / coefficient » découpée en 4 colonnes). Seules les **valeurs** sont converties au format attendu par Silae (dates, nombres, codes).
+- Les colonnes de `/rh-export-silae` restent celles des cartes Metabase (deux colonnes ajoutées : « Période de paie » et « Date acompte » ; « Position / coefficient » découpée en 4 colonnes). Seules les **valeurs** sont converties au format attendu par Silae (dates, nombres, codes).
 - Référence : documentation de l’API REST Silae Paie (https://silae-api.document360.io), lue le 26/10/2026.
 - ⚠ Cette documentation décrit uniquement des **appels API (JSON)**. Elle ne décrit aucun fichier d’import manuel. Le CSV / Excel exporté reprend donc les noms de paramètres de l’API comme repère (colonne « Paramètre Silae »), avec les formats de l’API.
 - Colonne « Paramètre Silae » : `fonction › paramètre`. `emplois[].xxx` = paramètre de la liste `emplois` de la fonction `CreationSalarieEmplois`. Une valeur « — » = pas de paramètre correspondant (colonne conservée pour information).
@@ -231,5 +231,5 @@ Rapprochement CozLab ↔ Production par uid CozApp (employees.cozapp_uid = utili
 - **Prime RE** + `mission_bonuses.leader_bonus`, et **Prime Exceptionnelle** + `exceptional_bonus` : versées une seule fois, sur le dernier mois travaillé de la mission.
 - **Prime référent** (`referent` et `referent_bonus`) : 1 € par heure rémunérée dans le mois, ajouté à Prime Exceptionnelle.
 - **Indemnités grand déplacement** : 14 € × jours travaillés sur la mission si `travel_allowance` est à oui. Le champ « hébergé » du contrat est ignoré. Sans ligne `mission_bonuses`, elles valent 0.
-- **Prime BYOD** (sur /rrh et /rh-export, `src/lib/byod.js`) : 15 €/21 par jour travaillé depuis la signature de la charte acceptée. Le réglage `employees.byod_preference` est prioritaire : « toujours » ou « jamais ».
+- **Prime BYOD** (sur /rrh et /rh-export-silae, `src/lib/byod.js`) : 15 €/21 par jour travaillé depuis la signature de la charte acceptée. Le réglage `employees.byod_preference` est prioritaire : « toujours » ou « jamais ».
 - Le dashboard Metabase ne renvoie pas les colonnes FILTRE_MOIS / FILTRE_ANNEE (elles sont masquées). Les calculs CozLab se font alors sur la période du filtre « date », une fois par salarié et par mission. Pour un export mensuel, ça revient au même. Si la période couvre plusieurs mois, le total s'affiche sur la première ligne salarié / mission.
