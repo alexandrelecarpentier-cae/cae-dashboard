@@ -53,6 +53,8 @@ export async function runQuery(env, sql) {
   }
 
   const json = await res.json();
+  // Metabase répond 202 même quand la requête échoue (droits, SQL...) : on remonte l'erreur au lieu d'un résultat vide
+  if (json.error || json.status === 'failed') throw new Error(`Metabase (base ${database}) : ${String(json.error || 'échec de la requête').slice(0, 300)}`);
   const cols = (json.data?.cols || []).map((c) => c.name);
   const rows = json.data?.rows || [];
   return rows.map((row) => Object.fromEntries(cols.map((c, i) => [c, row[i]])));

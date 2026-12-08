@@ -166,7 +166,7 @@
     <div class="filter-field" style="width:150px;"><div class="filter-label">Du</div><input class="control" type="date" id="du"></div>
     <div class="filter-field" style="width:150px;"><div class="filter-label">Au (date de référence)</div><input class="control" type="date" id="au"></div>
     <div class="filter-field" style="width:auto;"><div class="filter-label">Période rapide</div><div style="display:flex;gap:8px;"><button class="btn-reset" id="mPrev" type="button">Mois précédent</button><button class="btn-reset" id="mCur" type="button">Mois en cours</button></div></div>
-    <div class="filter-field" style="width:220px;"><div class="filter-label">Mission</div><select class="control" id="mission"><option value="">Toutes les missions</option></select></div>
+    <div class="filter-field" style="width:220px;"><div class="filter-label">Mission</div><input class="control" type="text" id="mission" list="missionList" placeholder="Toutes les missions" autocomplete="off"><datalist id="missionList"></datalist></div>
     <div class="filter-field" style="width:130px;"><div class="filter-label">Ville</div><select class="control" id="ville"><option value="">Toutes</option></select></div>
     <div class="filter-field" style="width:120px;"><div class="filter-label">Statut</div>
       <select class="control" id="statut"><option value="">Tous</option><option>RD</option><option>RDC</option><option value="RDE">RDE (dont RDE+)</option><option value="RE">RE (dont RER, RERF, REF)</option><option>RM</option></select></div>
@@ -522,7 +522,7 @@ $('view').onclick = (e) => {
 };
 $('view').onchange = (e) => { const k = e.target.dataset && e.target.dataset.g; if (k) { setG(k, e.target.value); draw(); } };
 $('tabs').innerHTML = TABS.map((t) => `<span class="quick-tag" data-t="${t[0]}">${t[1]}</span>`).join('');
-$('tabs').onclick = (e) => { const t = e.target.dataset && e.target.dataset.t; if (t) { cur = t; show(); } };
+$('tabs').onclick = (e) => { const t = e.target.dataset && e.target.dataset.t; if (t) { cur = t; saveFilters(); show(); } };
 async function show() {
   snap();
   [...$('tabs').children].forEach((b) => b.classList.toggle('active', b.dataset.t === cur));
@@ -759,14 +759,28 @@ function rVisites(j) {
 }
 
 // ---------- Filtres et démarrage ----------
+// filtres principaux et onglet conservés au rechargement de la page (localStorage du navigateur)
+const FKEYS = ['du', 'au', 'mission', 'ville', 'statut', 'nature', 'nom', 'client'];
+function saveFilters() {
+  try { const f = { tab: cur }; FKEYS.forEach((k) => { f[k] = $(k).value; }); localStorage.setItem('rrh.filtres', JSON.stringify(f)); } catch (e) { /* stockage indisponible */ }
+}
+function loadFilters() {
+  try { return JSON.parse(localStorage.getItem('rrh.filtres') || 'null'); } catch (e) { return null; }
+}
 (function init() {
   const iso = (d) => d.toISOString().slice(0, 10);
   const t = new Date();
   $('au').value = iso(t); $('du').value = iso(t).slice(0, 8) + '01';
-  const refresh = () => { cache.clear(); Object.values(PANELS).forEach((P) => { P.data = null; }); show(); };
+  const saved = loadFilters();
+  const restore = () => { if (saved) FKEYS.forEach((k) => { if (saved[k] != null && saved[k] !== '') $(k).value = saved[k]; }); };
+  restore();
+  if (saved && saved.tab && document.querySelector(`#tabs [data-t="${saved.tab}"]`)) cur = saved.tab;
+  const refresh = () => { saveFilters(); cache.clear(); Object.values(PANELS).forEach((P) => { P.data = null; }); show(); };
   $('go').onclick = refresh;
   // filtres principaux : appliqués par le bouton « Appliquer les filtres » (ou Entrée dans le champ Salarié)
   $('nom').onkeydown = (e) => { if (e.key === 'Enter') refresh(); };
+  // mission : saisie avec recherche dans la liste ; Entrée applique
+  $('mission').onkeydown = (e) => { if (e.key === 'Enter') refresh(); };
   // périodes rapides (dates locales) : appliquées immédiatement
   const loc = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const setMonth = (offset) => { const y = t.getFullYear(), m = t.getMonth() + offset; $('du').value = loc(new Date(y, m, 1)); $('au').value = loc(offset === 0 ? t : new Date(y, m + 1, 0)); refresh(); };
@@ -776,15 +790,17 @@ function rVisites(j) {
     ['mission', 'ville', 'statut', 'nature', 'client', 'nom'].forEach((k) => { $(k).value = ''; });
     $('au').value = iso(t); $('du').value = iso(t).slice(0, 8) + '01';
     Object.keys(ST).forEach((k) => delete ST[k]);
+    try { localStorage.removeItem('rrh.filtres'); } catch (e) { /* rien */ }
     refresh();
   };
   // un appel à la fois : d'abord la vue, ensuite la liste des missions pour les filtres
   show().then(() => api('missions')).then((j) => {
     const ms = j.data.liste;
-    $('mission').innerHTML += ms.map((r) => `<option>${esc(r.mission)}</option>`).join('');
+    $('missionList').innerHTML = uniq(ms.map((r) => r.mission)).sort().map((m) => `<option value="${esc(m)}">`).join('');
     $('ville').innerHTML += uniq(ms.map((r) => r.ville)).sort().map((v) => `<option>${esc(v)}</option>`).join('');
     // options des filtres Client et TR : mêmes valeurs que le dashboard Metabase RH (un appel à la fois)
-    return fetch('/api/rh-values?param=client').then((r) => r.json()).then((v) => { $('client').innerHTML += (v.values || []).map((x) => `<option>${esc(x)}</option>`).join(''); })
+    if (saved && saved.ville) $('ville').value = saved.ville; // options chargées après coup : on réapplique la valeur conservée
+    return fetch('/api/rh-values?param=client').then((r) => r.json()).then((v) => { $('client').innerHTML += (v.values || []).map((x) => `<option>${esc(x)}</option>`).join(''); if (saved && saved.client) $('client').value = saved.client; })
       .then(() => fetch('/api/rh-values?param=tr')).then((r) => r.json()).then((v) => { OPT.tr = v.values || []; });
   }).catch(() => {});
 })();
