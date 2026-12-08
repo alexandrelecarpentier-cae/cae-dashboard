@@ -9,8 +9,9 @@
 //     (TAUX_JOUR), sans plafond mensuel, arrondi à 2 décimales par ligne ;
 //   - calculé ligne par ligne : chaque mission reçoit sa part selon ses
 //     propres jours (mission 1 => jours 1, mission 2 => jours 2).
-//   - charte retenue = la plus récente du salarié ; si elle est « refuse »,
-//     pas de prime ;
+//   - début = première charte acceptée après le dernier refus (une charte par
+//     mission : une nouvelle charte acceptée ne remet pas le compteur à zéro) ;
+//     si la charte la plus récente est « refuse », pas de prime ;
 //   - réglage employees.byod_preference (CozLab) prioritaire : « toujours »
 //     = prime sur tous les jours travaillés, « jamais » = aucune prime.
 // Le choix accepte / refuse n'existe que dans la base « CozLab Production »
@@ -60,9 +61,14 @@ export async function addPrimeByod(env, rows) {
   const mats = new Set(rows.map((r) => normMat(r && r.Matricule)).filter((m) => RE_MAT.test(m)));
   const charters = await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_CHARTES);
   const sig = new Map(); // matricule -> jour de signature (charte acceptée)
-  const last = new Map();
-  for (const c of charters) { const k = normMat(c.matricule); if (mats.has(k)) last.set(k, c); }
-  for (const [k, c] of last) if (c.choice === 'accepte') sig.set(k, parisDay(c.signed_at));
+  // une charte est signée à chaque mission : la prime court depuis la première charte acceptée
+  // qui suit le dernier refus (une nouvelle charte acceptée ne remet pas le compteur à zéro)
+  for (const c of charters) { // triées par matricule puis signed_at
+    const k = normMat(c.matricule);
+    if (!mats.has(k)) continue;
+    if (c.choice !== 'accepte') sig.delete(k);
+    else if (!sig.has(k)) sig.set(k, parisDay(c.signed_at));
+  }
   // réglage du salarié (employees.byod_preference) : « toujours » = prime sur tous les jours
   // travaillés, même sans charte ; « jamais » = pas de prime ; vide = selon la charte
   for (const e of await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_PREF)) {
