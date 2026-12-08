@@ -97,13 +97,13 @@ Une ligne par salarié et par contrat signé.
 | CODE ANALYTIQUE | affectation1 | Texte, 30 caractères max | Code de la mission du contrat. | `26CRF24PAR` |
 | NOM | nomNaissance | Texte, 50 caractères max | Nom en majuscules. | `ABDEL AZIZ-FOUQUE` |
 | PRENOM | prenom | Texte, 40 caractères max | Prénom, première lettre de chaque mot en majuscule. | `Emmanuel` |
-| SECURITE SOCIALE | numeroSecuriteSociale | 15 caractères exactement (13 chiffres + clé de 2), sans espace | Numéro de sécurité sociale saisi par le salarié, espaces et points retirés. Une alerte s’affiche si la longueur n’est pas 15. | `189057501234567` |
+| SECURITE SOCIALE | numeroSecuriteSociale | 15 caractères exactement (13 chiffres + clé de 2), sans espace | Numéro de sécurité sociale saisi par le salarié, espaces et points retirés. S’il n’a que 13 caractères, la clé est ajoutée dans la carte Metabase (97 − numéro modulo 97 ; Corse : 2A = 19, 2B = 18). Une alerte s’affiche si la longueur n’est toujours pas 15. | `189057501234567` |
 | DATE DE NAISSANCE | dateNaissance | Date AAAA-MM-JJ | Date de naissance saisie par le salarié. | `1989-05-14` |
 | LIEU DE NAISSANCE | communeNaissance | Texte, 32 caractères max | Ville de naissance saisie par le salarié. | `Paris` |
 | DEPT NAISSANCE | departementNaissance | Texte, 2 caractères (01 à 95, 2A, 2B, 99 = étranger) | 99 si le pays de naissance n’est pas la France, sinon le département saisi (complété par un 0 devant s’il n’a qu’un chiffre). | `75` |
-| CODE NAISSANCE | codePaysNaissance | Code pays ISO sur 2 lettres | Pays de naissance saisi, reconnu dans une liste de pays (vide si non reconnu). | `FR` |
+| CODE NAISSANCE | codePaysNaissance | Code pays ISO sur 2 lettres | Pays de naissance saisi, reconnu dans le référentiel des pays ISO2 complet de la carte (nom, code ou nationalité, variantes et fautes courantes ; DOM-TOM = FR). Vide si non reconnu. | `FR` |
 | PAYS NAISSANCE | paysNaissance | Texte, 38 caractères max, majuscules sans accent | Nom du pays correspondant au code ci-dessus. | `FRANCE` |
-| CODE NATIONALITE | codePaysNationalite | Code pays ISO sur 2 lettres | Nationalité saisie, reconnue dans une liste de pays. | `FR` |
+| CODE NATIONALITE | codePaysNationalite | Code pays ISO sur 2 lettres | Nationalité saisie, reconnue dans le même référentiel ISO2. Vide si non reconnue. | `FR` |
 | NATIONALITE | — (Silae attend le NOM DU PAYS dans paysNationalite ; cette colonne contient l’adjectif, le code ci-dessus suffit : colonne non importée) | Texte | Adjectif de nationalité (FRANCAISE, MAROCAINE…). | `FRANCAISE` |
 | N°VOIE | numVoie | Texte, 4 caractères max | Premier mot de l’adresse s’il commence par un chiffre. | `12` |
 | Bis Ter Quart.. | btqc | Texte (BIS, TER, QUATER…) | Toujours vide pour l’instant. | *(vide)* |
@@ -113,7 +113,7 @@ Une ligne par salarié et par contrat signé.
 | VILLE | nomVille | Texte, 32 caractères max | Ville saisie par le salarié. | `Paris` |
 | CODE PAYS | codePays | Code pays ISO sur 2 lettres | Toujours FR pour l’instant. | `FR` |
 | EMAIL | eMail | Texte, 60 caractères max | E-mail du compte du salarié. | `prenom.nom@exemple.fr` |
-| PREMIERE MISSION CAE | — (information interne, non importée) | OUI ou NON | NON si la mission a démarré plus de 5 jours avant ou après le contrat, sinon OUI. | `OUI` |
+| PREMIERE MISSION CAE | — (information interne, non importée) | OUI ou NON | OUI si le contrat commence à la date d’entrée du salarié (dossier RH) ou à la date de son tout premier contrat, sinon NON (salarié déjà passé par CAE). Règle du 08/12/2026. | `OUI` |
 | FONCTION | emplois[].intituleEmploi | Texte, 120 caractères max | Statut du type de contrat (RD, RE…). | `RE` |
 | QUALIFICATION | emplois[].codeStatutProfessionnel | Code à 2 chiffres : 29 = Cadre, 31 = ETAM (table `qualification`) | IC si le statut du contrat commence par « RE », sinon ETAM ; puis converti en code Silae. | `29` |
 | POSITION/COEFFICIENT | emplois[].coefficient1 à coefficient4 | Texte découpé par les points | Même règle que dans l’onglet paie. Colonne conservée sous forme de code ; à découper en coefficient1..4 à l’import. | `1.2.240` |
@@ -125,13 +125,13 @@ Une ligne par salarié et par contrat signé.
 | MOTIF RECOURS AU CDD | emplois[].motifCDD | Code à 2 chiffres (03 = CDD d’usage) | Toujours 03 (CDD d’usage) : valeur fixe de la requête. | `03` |
 | DATE DEBUT CONTRAT | emplois[].dateDebutContrat (et dateDebut) | Date AAAA-MM-JJ | Date de début du contrat signé. | `2026-09-07` |
 | DATE FIN CONTRAT | emplois[].dateFin | Date AAAA-MM-JJ | Date de fin du contrat signé. | `2026-10-16` |
-| ETABLISSEMENT | emplois[].nomInterneEtablissement | Texte : nom interne de l’établissement dans Silae | Établissement de la mission. Doit être identique au nom interne saisi dans Silae. | `Siège` |
+| ETABLISSEMENT | emplois[].nomInterneEtablissement | Texte : nom interne de l’établissement dans Silae | PARIS si le libellé du contrat contient « Paris », MONTPELLIER s’il contient « Montpellier » ou « MPL », sinon établissement de la mission en majuscules. Doit être identique au nom interne saisi dans Silae. Règle du 08/12/2026. | `PARIS` |
 | MUTUELLE CDI | Non couvert par les fonctions lues — valeur conservée telle quelle | OUI ou NON | OUI si le contrat est marqué « mutuelle », sinon NON. | `NON` |
 | VERSEMENT SANTE CDD | Non couvert par les fonctions lues — valeur conservée telle quelle | OUI ou NON | Toujours NON pour l’instant. | `NON` |
 | SITUATION FAMILIALE | situationFamiliale | Entier : 10 célibataire, 20 vie maritale, 30 pacsé, 40 marié, 50 séparé, 60 divorcé, 70 veuf, 0 vide (table `situationFamiliale`) | Situation saisie par le salarié, convertie en code. « Pacsé ou en concubinage » = 30 (à confirmer). | `10` |
-| NB ENFANTS A CHARGE | nbPersACharge | Nombre entier | Nombre d’enfants à charge saisi par le salarié. | `2` |
+| NB ENFANTS A CHARGE | nbPersACharge | Nombre entier | Nombre d’enfants à charge saisi par le salarié. Vide si non renseigné ou 0. | `2` |
 | MODE DE PAIEMENT | — (aucun paramètre correspondant : voir ribPourVirements) | Texte | Toujours « virement ». | `virement` |
-| IBAN | iBan | Texte, 34 caractères max, sans espace, majuscules | IBAN saisi par le salarié. | `FR7612345678901234567890123` |
+| IBAN | iBan | Texte, majuscules, par blocs de 4 caractères séparés par une espace | IBAN saisi par le salarié, remis en blocs de 4 (demande du 08/12/2026). | `FR76 1234 5678 9012 3456 7890 123` |
 | SWIFT | bic | Texte, 11 caractères max, sans espace, majuscules | BIC/SWIFT saisi par le salarié. | `BNPAFRPP` |
 
 ## Table de correspondance CAE → Silae (`src/lib/silae-codes.js`)

@@ -81,7 +81,10 @@ const departement = (v) => {
   const s = String(v).trim().toUpperCase();
   return /^\d$/.test(s) ? `0${s}` : s.slice(0, 2);
 };
-const iban = (v) => (vide(v) ? '' : String(v).replace(/\s/g, '').toUpperCase().slice(0, 34));
+// IBAN de l'export DPAE : blocs de 4 caractères séparés par une espace (demande d'Alex du 08/12/2026)
+const ibanBlocs = (v) => (vide(v) ? '' : String(v).replace(/\s/g, '').toUpperCase().slice(0, 34).replace(/(.{4})/g, '$1 ').trim());
+// Nombre d'enfants de l'export DPAE : vide si non renseigné ou 0 (demande d'Alex du 08/12/2026)
+const entierSansZero = (v) => { const s = entier(v); return s === '0' ? '' : s; };
 const bic = (v) => (vide(v) ? '' : String(v).replace(/\s/g, '').toUpperCase().slice(0, 11));
 
 const C_HEURES = 'SalarieAjouterHeures › nombreHeures (codeHeures : table `heures` de silae-codes.js)';
@@ -162,13 +165,13 @@ const DPAE = [
   { col: 'CODE ANALYTIQUE', src: 'CODE ANALYTIQUE', silae: 'affectation1', format: 'Texte, 30 caractères max', formule: 'Code de la mission du contrat.', exemple: '26CRF24PAR', conv: texte(30) },
   { col: 'NOM', src: 'NOM', silae: 'nomNaissance', format: 'Texte, 50 caractères max', formule: 'Nom en majuscules.', exemple: 'ABDEL AZIZ-FOUQUE', conv: texte(50) },
   { col: 'PRENOM', src: 'PRENOM', silae: 'prenom', format: 'Texte, 40 caractères max', formule: 'Prénom, première lettre de chaque mot en majuscule.', exemple: 'Emmanuel', conv: texte(40) },
-  { col: 'SECURITE SOCIALE', src: 'SECURITE SOCIALE', silae: 'numeroSecuriteSociale', format: '15 caractères exactement (13 chiffres + clé de 2), sans espace', formule: 'Numéro de sécurité sociale saisi par le salarié, espaces et points retirés. Une alerte s’affiche si la longueur n’est pas 15.', exemple: '189057501234567', conv: secu },
+  { col: 'SECURITE SOCIALE', src: 'SECURITE SOCIALE', silae: 'numeroSecuriteSociale', format: '15 caractères exactement (13 chiffres + clé de 2), sans espace', formule: 'Numéro de sécurité sociale saisi par le salarié, espaces et points retirés. S’il n’a que 13 caractères, la clé est ajoutée dans la carte Metabase (97 − numéro modulo 97 ; Corse : 2A = 19, 2B = 18). Une alerte s’affiche si la longueur n’est toujours pas 15.', exemple: '189057501234567', conv: secu },
   { col: 'DATE DE NAISSANCE', src: 'DATE DE NAISSANCE', silae: 'dateNaissance', format: DATE, formule: 'Date de naissance saisie par le salarié.', exemple: '1989-05-14', conv: dateFr },
   { col: 'LIEU DE NAISSANCE', src: 'LIEU DE NAISSANCE', silae: 'communeNaissance', format: 'Texte, 32 caractères max', formule: 'Ville de naissance saisie par le salarié.', exemple: 'Paris', conv: texte(32) },
   { col: 'DEPT NAISSANCE', src: 'DEPT NAISSANCE', silae: 'departementNaissance', format: 'Texte, 2 caractères (01 à 95, 2A, 2B, 99 = étranger)', formule: '99 si le pays de naissance n’est pas la France, sinon le département saisi (complété par un 0 devant s’il n’a qu’un chiffre).', exemple: '75', conv: departement },
-  { col: 'CODE NAISSANCE', src: 'CODE NAISSANCE', silae: 'codePaysNaissance', format: 'Code pays ISO sur 2 lettres', formule: 'Pays de naissance saisi, reconnu dans une liste de pays (vide si non reconnu).', exemple: 'FR', conv: texte(2) },
+  { col: 'CODE NAISSANCE', src: 'CODE NAISSANCE', silae: 'codePaysNaissance', format: 'Code pays ISO sur 2 lettres', formule: 'Pays de naissance saisi, reconnu dans le référentiel des pays ISO2 complet de la carte (nom, code ou nationalité, variantes et fautes courantes ; DOM-TOM = FR). Vide si non reconnu.', exemple: 'FR', conv: texte(2) },
   { col: 'PAYS NAISSANCE', src: 'PAYS NAISSANCE', silae: 'paysNaissance', format: 'Texte, 38 caractères max, majuscules sans accent', formule: 'Nom du pays correspondant au code ci-dessus.', exemple: 'FRANCE', conv: texte(38) },
-  { col: 'CODE NATIONALITE', src: 'CODE NATIONALITE', silae: 'codePaysNationalite', format: 'Code pays ISO sur 2 lettres', formule: 'Nationalité saisie, reconnue dans une liste de pays.', exemple: 'FR', conv: texte(2) },
+  { col: 'CODE NATIONALITE', src: 'CODE NATIONALITE', silae: 'codePaysNationalite', format: 'Code pays ISO sur 2 lettres', formule: 'Nationalité saisie, reconnue dans le même référentiel ISO2. Vide si non reconnue.', exemple: 'FR', conv: texte(2) },
   { col: 'NATIONALITE', src: 'NATIONALITE', silae: '— (Silae attend le NOM DU PAYS dans paysNationalite ; cette colonne contient l’adjectif, le code ci-dessus suffit : colonne non importée)', format: 'Texte', formule: 'Adjectif de nationalité (FRANCAISE, MAROCAINE…).', exemple: 'FRANCAISE', conv: passer },
   { col: 'N°VOIE', src: 'N°VOIE', silae: 'numVoie', format: 'Texte, 4 caractères max', formule: 'Premier mot de l’adresse s’il commence par un chiffre.', exemple: '12', conv: texte(4) },
   { col: 'Bis Ter Quart..', src: 'Bis Ter Quart..', silae: 'btqc', format: 'Texte (BIS, TER, QUATER…)', formule: 'Toujours vide pour l’instant.', exemple: '', conv: passer },
@@ -178,7 +181,7 @@ const DPAE = [
   { col: 'VILLE', src: 'VILLE', silae: 'nomVille', format: 'Texte, 32 caractères max', formule: 'Ville saisie par le salarié.', exemple: 'Paris', conv: texte(32) },
   { col: 'CODE PAYS', src: 'CODE PAYS', silae: 'codePays', format: 'Code pays ISO sur 2 lettres', formule: 'Toujours FR pour l’instant.', exemple: 'FR', conv: passer },
   { col: 'EMAIL', src: 'EMAIL', silae: 'eMail', format: 'Texte, 60 caractères max', formule: 'E-mail du compte du salarié.', exemple: 'prenom.nom@exemple.fr', conv: texte(60) },
-  { col: 'PREMIERE MISSION CAE', src: 'PREMIERE MISSION CAE', silae: '— (information interne, non importée)', format: 'OUI ou NON', formule: 'NON si la mission a démarré plus de 5 jours avant ou après le contrat, sinon OUI.', exemple: 'OUI', conv: passer },
+  { col: 'PREMIERE MISSION CAE', src: 'PREMIERE MISSION CAE', silae: '— (information interne, non importée)', format: 'OUI ou NON', formule: 'OUI si le contrat commence à la date d’entrée du salarié (dossier RH) ou à la date de son tout premier contrat, sinon NON (salarié déjà passé par CAE). Règle du 08/12/2026.', exemple: 'OUI', conv: passer },
   { col: 'FONCTION', src: 'FONCTION', silae: 'emplois[].intituleEmploi', format: 'Texte, 120 caractères max', formule: 'Statut du type de contrat (RD, RE…).', exemple: 'RE', conv: texte(120) },
   { col: 'QUALIFICATION', src: 'QUALIFICATION', silae: 'emplois[].codeStatutProfessionnel', format: 'Code à 2 chiffres : 29 = Cadre, 31 = ETAM (table `qualification`)', formule: 'IC si le statut du contrat commence par « RE », sinon ETAM ; puis converti en code Silae.', exemple: '29', conv: code('qualification') },
   { col: 'POSITION/COEFFICIENT', src: 'POSITION/COEFFICIENT', silae: 'emplois[].coefficient1 à coefficient4', format: 'Texte découpé par les points', formule: 'Même règle que dans l’onglet paie. Colonne conservée sous forme de code ; à découper en coefficient1..4 à l’import.', exemple: '1.2.240', conv: passer },
@@ -190,13 +193,13 @@ const DPAE = [
   { col: 'MOTIF RECOURS AU CDD', src: 'MOTIF RECOURS AU CDD', silae: 'emplois[].motifCDD', format: 'Code à 2 chiffres (03 = CDD d’usage)', formule: 'Toujours 03 (CDD d’usage) : valeur fixe de la requête.', exemple: '03', conv: passer },
   { col: 'DATE DEBUT CONTRAT', src: 'DATE DEBUT CONTRAT', silae: 'emplois[].dateDebutContrat (et dateDebut)', format: DATE, formule: 'Date de début du contrat signé.', exemple: '2026-09-07', conv: dateFr },
   { col: 'DATE FIN CONTRAT', src: 'DATE FIN CONTRAT', silae: 'emplois[].dateFin', format: DATE, formule: 'Date de fin du contrat signé.', exemple: '2026-10-16', conv: dateFr },
-  { col: 'ETABLISSEMENT', src: 'ETABLISSEMENT', silae: 'emplois[].nomInterneEtablissement', format: 'Texte : nom interne de l’établissement dans Silae', formule: 'Établissement de la mission. Doit être identique au nom interne saisi dans Silae.', exemple: 'Siège', conv: passer },
+  { col: 'ETABLISSEMENT', src: 'ETABLISSEMENT', silae: 'emplois[].nomInterneEtablissement', format: 'Texte : nom interne de l’établissement dans Silae', formule: 'PARIS si le libellé du contrat contient « Paris », MONTPELLIER s’il contient « Montpellier » ou « MPL », sinon établissement de la mission en majuscules. Doit être identique au nom interne saisi dans Silae. Règle du 08/12/2026.', exemple: 'PARIS', conv: passer },
   { col: 'MUTUELLE CDI', src: 'MUTUELLE CDI', silae: 'Non couvert par les fonctions lues — valeur conservée telle quelle', format: 'OUI ou NON', formule: 'OUI si le contrat est marqué « mutuelle », sinon NON.', exemple: 'NON', conv: passer },
   { col: 'VERSEMENT SANTE CDD', src: 'VERSEMENT SANTE CDD', silae: 'Non couvert par les fonctions lues — valeur conservée telle quelle', format: 'OUI ou NON', formule: 'Toujours NON pour l’instant.', exemple: 'NON', conv: passer },
   { col: 'SITUATION FAMILIALE', src: 'SITUATION FAMILIALE', silae: 'situationFamiliale', format: 'Entier : 10 célibataire, 20 vie maritale, 30 pacsé, 40 marié, 50 séparé, 60 divorcé, 70 veuf, 0 vide (table `situationFamiliale`)', formule: 'Situation saisie par le salarié, convertie en code. « Pacsé ou en concubinage » = 30 (à confirmer).', exemple: '10', conv: code('situationFamiliale') },
-  { col: 'NB ENFANTS A CHARGE', src: 'NB ENFANTS A CHARGE', silae: 'nbPersACharge', format: 'Nombre entier', formule: 'Nombre d’enfants à charge saisi par le salarié.', exemple: '2', conv: entier },
+  { col: 'NB ENFANTS A CHARGE', src: 'NB ENFANTS A CHARGE', silae: 'nbPersACharge', format: 'Nombre entier', formule: 'Nombre d’enfants à charge saisi par le salarié. Vide si non renseigné ou 0.', exemple: '2', conv: entierSansZero },
   { col: 'MODE DE PAIEMENT', src: 'MODE DE PAIEMENT', silae: '— (aucun paramètre correspondant : voir ribPourVirements)', format: 'Texte', formule: 'Toujours « virement ».', exemple: 'virement', conv: passer },
-  { col: 'IBAN', src: 'IBAN', silae: 'iBan', format: 'Texte, 34 caractères max, sans espace, majuscules', formule: 'IBAN saisi par le salarié.', exemple: 'FR7612345678901234567890123', conv: iban },
+  { col: 'IBAN', src: 'IBAN', silae: 'iBan', format: 'Texte, majuscules, par blocs de 4 caractères séparés par une espace', formule: 'IBAN saisi par le salarié, remis en blocs de 4 (demande du 08/12/2026).', exemple: 'FR76 1234 5678 9012 3456 7890 123', conv: ibanBlocs },
   { col: 'SWIFT', src: 'SWIFT', silae: 'bic', format: 'Texte, 11 caractères max, sans espace, majuscules', formule: 'BIC/SWIFT saisi par le salarié.', exemple: 'BNPAFRPP', conv: bic },
 ];
 
