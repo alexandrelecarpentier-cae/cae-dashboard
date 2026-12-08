@@ -14,8 +14,8 @@
 //      jour avec recruteur présent et heures rémunérées > 0, toutes dates).
 //    - Prime référent (referent ET referent_bonus) : 1 € par heure rémunérée
 //      sur la mission dans le mois, ajouté à Prime Exceptionnelle.
-//    - Indemnités grand déplacement : versées seulement si travel_allowance
-//      (ET hébergé = oui, règle déjà dans la carte 290 : 14 € × jours) ;
+//    - Indemnités grand déplacement = 14 € × jours travaillés sur la mission si
+//      travel_allowance = oui (CozLab seule source, « hébergé » du contrat ignoré) ;
 //      sinon 0.
 //    Tout s'ajoute aux valeurs existantes (éléments de paie, prime BYOD).
 // ---------------------------------------------------------------
@@ -77,7 +77,7 @@ t AS (
   JOIN cible c ON c.uid = l.utilisateur_id AND c.mid = l.mission_id
   WHERE l.presence_recruteur = true AND l.nombre_horaires_remuneration > 0
 )
-SELECT uid, mid, ${grp} AS ym, SUM(h) AS heures,
+SELECT uid, mid, ${grp} AS ym, SUM(h) AS heures, COUNT(DISTINCT date) AS jours,
   (SELECT TO_CHAR(MAX(t2.date), 'YYYY-MM-DD') FROM t t2 WHERE t2.uid = t.uid AND t2.mid = t.mid) AS dernier_jour
 FROM t
 WHERE date >= '${per.from}' AND date < '${per.to}'
@@ -99,6 +99,8 @@ GROUP BY 1, 2, 3`;
     const s = pk && stats.get(`${k}|${pk}`);
     if (!s || vu.has(`${k}|${pk}`)) continue; // heures : une seule fois par salarié / mission / période
     vu.add(`${k}|${pk}`);
+    // grand déplacement : 14 € par jour travaillé sur la mission dès que travel_allowance = oui (CozLab seule source)
+    if (b.travel_allowance) { const gd = 14 * (Number(s.jours) || 0); r['Indemnités grand déplacement'] = typeof r['Indemnités grand déplacement'] === 'number' ? gd : String(gd); }
     if (b.referent && b.referent_bonus) setNum(r, 'Prime Exceptionnelle', Number(s.heures) || 0);
     // dernier mois travaillé : la période (mois de la ligne, ou période du filtre) contient le dernier jour travaillé
     const dj = String(s.dernier_jour || '');
