@@ -149,6 +149,95 @@ Reprise du dashboard Metabase 42 « Dashboard Qualité ». Période sur la **dat
 - **Suivi qualité** : liste de tous les dons en alerte (y compris « Donateur multiple » dès 2 dons, comme dans Metabase), limitée aux 3 000 plus récents.
 - Différences avec Metabase 42 : « Donateur multiple » repose sur l'email seul (pas sur nom + prénom comme dans la question 565) ; « Donateur mineur » s'apprécie à la date du don ; l'onglet « Veille qualité » (base MySQL Legacy) n'est pas repris.
 
+## Exports
+
+Chaque champ présent dans un export (CSV ou Excel) et la manière dont il est renseigné. Les exports de paie (carte 290), des absences (carte 540) et DPAE (carte 384) sont décrits colonne par colonne dans `EXPORT-SILAE.md` : la page `/indicateurs` les reprend automatiquement dans l'onglet Exports. Les exports CSV sont séparés par « ; », en UTF-8 avec BOM (ouverture directe dans Excel) ; ils reprennent les lignes affichées (recherche comprise). Mise à jour 08/12/2026.
+
+| Export | Champ | Comment il est renseigné |
+|---|---|---|
+| Suivi des missions (`/client`) | Code mission client | Code de la mission chez l'association (`missions.code_mission_client`). Une ligne par mission du filtre ; la ligne TOTAL n'est pas exportée. |
+| Suivi des missions (`/client`) | Code mission CAE | Code interne de la mission (`missions.code_mission`). |
+| Suivi des missions (`/client`) | Statut | Statut de la mission traduit : En cours, Terminée, En attente (`missions.statut_mission`). |
+| Suivi des missions (`/client`) | Début / Fin | Dates de début et de fin de la mission (`missions.date_debut`, `date_fin`), au format JJ/MM/AAAA. |
+| Suivi des missions (`/client`) | Ville | Ville principale saisie sur la mission (`missions.ville_principale`). |
+| Suivi des missions (`/client`) | Type / Format | Type et format de la mission, traduits en libellés (`missions.type_mission`, `format`). |
+| Suivi des missions (`/client`) | H rue | Heures de rue de la mission sur la période (indicateur « Heures de rue », journée en cours exclue), 1 décimale. |
+| Suivi des missions (`/client`) | Bulletins | BS réel : nombre de dons valides de la mission sur la période. |
+| Suivi des missions (`/client`) | Don moyen | Montant moyen des dons valides, 2 décimales. |
+| Suivi des missions (`/client`) | Âge moyen | Âge moyen des donateurs au jour du don, 1 décimale (indicateur « Âge moyen »). |
+| Suivi des missions (`/client`) | Taux réel | Bulletins ÷ H rue, 3 décimales. |
+| Bulletins transmis (`/client`) | Date | Date de transmission du don (`dons.date_transmission`). Une ligne par don au statut « transmis ». |
+| Bulletins transmis (`/client`) | RUM | Référence unique de mandat du don (`dons.rum`). |
+| Bulletins transmis (`/client`) | Montant | Montant du don (`dons.montant`), 2 décimales. |
+| Bulletins transmis (`/client`) | Donateur | Prénom + nom du donateur (`donateurs.prenom`, `nom`). |
+| Bulletins transmis (`/client`) | Ville | Ville de l'emplacement de la journée où le don a été pris (`emplacements.ville`). |
+| Bulletins transmis (`/client`) | Mission | Code mission client, à défaut code mission CAE. |
+| Profil donateurs (`/client`) | Catégorie | « Genre » ou « Tranche d'âge ». |
+| Profil donateurs (`/client`) | Valeur | Hommes / Femmes / Autre-NC (civilité du donateur) ou tranche d'âge au jour du don (18-20, 21-25, 26-35, 36-50, 51+, Autre). |
+| Profil donateurs (`/client`) | Nombre | Nombre de dons valides dans la catégorie. |
+| Profil donateurs (`/client`) | % | Nombre ÷ total de la catégorie (genre ou âge) × 100, 1 décimale. |
+| Salariés actifs (`/qualite`) | Nom / Prénom | Dossier personnel du salarié (`utilisateur_informations_personnelles`). Une ligne par salarié ayant un contrat signé actif aujourd'hui ou débutant dans les 7 jours, hors FRGEN et hors contrats rompus par un avenant de rupture signé en vigueur (question Metabase 611). |
+| Salariés actifs (`/qualite`) | Email | Email du compte (`utilisateurs.email`). |
+| Salariés actifs (`/qualite`) | Matricule | Matricule RH (`utilisateur_informations_rh.matricule`). |
+| Salariés actifs (`/qualite`) | Statut | Grade(s) des contrats retenus (RD, RE…), séparés par une virgule s'il y en a plusieurs. |
+| Salariés actifs (`/qualite`) | Nature | Nature(s) des contrats retenus (CDD, CDI…). |
+| Salariés actifs (`/qualite`) | Début contrat / Fin contrat | Plus petite date de début et plus grande date de fin des contrats retenus, JJ/MM/AAAA (fin vide si aucune). |
+| Salariés sous contrat (`/direction`, `/direction-suivi`) | Matricule | Matricule RH. Une ligne par salarié ayant un contrat en cours ou à venir (sans date de fin ou fin non passée), hors FRGEN et hors clients de test ; s'il en a plusieurs, le contrat qui commence le plus tard. |
+| Salariés sous contrat (`/direction`, `/direction-suivi`) | Prénom / NOM | Dossier personnel ; nom en majuscules. |
+| Salariés sous contrat (`/direction`, `/direction-suivi`) | Email | Email du compte. |
+| Salariés sous contrat (`/direction`, `/direction-suivi`) | Début de contrat / Fin de contrat | Dates du contrat retenu, JJ/MM/AAAA. |
+| Salariés sous contrat (`/direction`, `/direction-suivi`) | Statut | Grade du contrat retenu (`contrats.statut`). |
+| Tableaux de l'onglet (`/anne`) | Toutes les colonnes | Le bouton CSV exporte les tableaux affichés dans l'onglet, chacun précédé de son titre, avec les mêmes colonnes et valeurs que l'écran : ce sont les indicateurs de `/anne` (voir l'onglet Indicateurs). |
+| Commande Swile — carte 278 (`/rrh`, `/rh-suivi`) | MR ou MME | MR si la civilité du salarié est « Monsieur », sinon MME. Une ligne par salarié ayant au moins un lot éligible au titre-restaurant sur la période. |
+| Commande Swile — carte 278 (`/rrh`, `/rh-suivi`) | PRENOM / NOM | Prénom et nom du salarié en majuscules, accents retirés. |
+| Commande Swile — carte 278 (`/rrh`, `/rh-suivi`) | EMAIL | Email du compte. |
+| Commande Swile — carte 278 (`/rrh`, `/rh-suivi`) | DATE NAISSANCE | Date de naissance du dossier, JJ/MM/AAAA. |
+| Commande Swile — carte 278 (`/rrh`, `/rh-suivi`) | NOMBRE JOURS A CHARGER | Nombre de lots avec heures rémunérées > 0, recruteur présent (ou non renseigné), au moins 2 h rémunérées le matin ET 2 h l'après-midi (horaires du lot), hors lots de l'ancien back-office. Une absence saisie n'enlève pas le droit. Même règle que « Tickets restaurants » de l'export de paie. Filtre « TR attribué » : oui = jours déjà dans `attributions_ticket_restaurant`, non = jours pas encore attribués. |
+| Commande Swile — carte 278 (`/rrh`, `/rh-suivi`) | IDENTIFIANT POINT DE LIVRAISON | Toujours 1 (valeur fixe). |
+| Commande Swile — carte 278 (`/rrh`, `/rh-suivi`) | ADRESSE DOMICILE / COMPLEMENT ADRESSE / CODE POSTAL / VILLE | Toujours l'adresse du siège : 104 RUE OBERKAMPF, (vide), 75011, PARIS (valeurs fixes). |
+| Commande Swile — carte 278 (`/rrh`, `/rh-suivi`) | MATRICULE | Matricule RH. |
+| Commande Swile — carte 278 (`/rrh`, `/rh-suivi`) | CARTE PHYSIQUE / TR UTILISABLES DIMANCHE ET JOURS FERIES | Toujours NON (valeurs fixes). |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | date | Date du lot. Une ligne par lot (salarié × journée × mission) des 100 derniers jours, clients de test exclus. Valeurs brutes des lots : la règle « Journée absente » n'est pas appliquée. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | nom | Nom du client de la mission. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | code_mission | Code mission CAE. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | horaires_remuneration_matin_debut / _matin_fin / _apres_midi_debut / _apres_midi_fin | Horaires rémunérés saisis sur le lot (texte HH:MM). |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | nombre_horaires_remuneration / nombre_horaires_rue / nombre_horaires_conduite | Heures rémunérées, de rue et de conduite saisies sur le lot. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | forfait_transport | Forfait transport de l'emplacement pour cette mission (`emplacements_missions.forfait_transport`). |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | commentaire | Commentaire saisi sur le lot. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | libelle_court | Libellé court du type d'absence saisi sur le lot (vide sans absence). |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | nom_2 | Nom de l'emplacement du lot. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | oneflow_status | Statut de signature de l'absence. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | prenom / nom_3 | Prénom et nom du salarié. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | montant_forfait_transport | Montant du forfait transport enregistré sur le lot. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | horaires_conduite_matin_debut / _matin_fin / _apres_midi_debut / _apres_midi_fin | Horaires de conduite saisis sur le lot. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | date_credit | Date de crédit du titre-restaurant attribué au salarié pour ce jour (`attributions_ticket_restaurant`), vide si aucun. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | updated_at | Date et heure de la dernière modification du lot. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | id / id_2 / id_3 / id_4 | Identifiants techniques : lot, salarié, mission, absence. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | durée absence en heure | Durée de l'absence saisie (en minutes) ÷ 60. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | statut / duree | Grade et durée hebdomadaire du contrat du salarié sur la mission. |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | duree_2 | Durée hebdomadaire indiquée sur un avenant du contrat (une ligne par avenant s'il y en a plusieurs). |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | Combiné Horaires Remuneration… | Les 4 horaires rémunérés mis bout à bout : « matin début-matin fin et après-midi début-après-midi fin ». |
+| Check RH paie — carte 519 (`/rrh`, `/rh-suivi`) | Combiné … Prenom, … Nom (Salarié) | Prénom (1re lettre en majuscule) + NOM. |
+| Acompte et saisie — carte 552 (`/rh-suivi`) | id | Identifiant de l'élément de paie. Une ligne par élément de paie. |
+| Acompte et saisie — carte 552 (`/rh-suivi`) | date_effective | Mois de la date d'effet de l'élément de paie. |
+| Acompte et saisie — carte 552 (`/rh-suivi`) | matricule / prenom / nom | Matricule RH, prénom et nom du salarié. |
+| Acompte et saisie — carte 552 (`/rh-suivi`) | id_2 | Identifiant technique du salarié. |
+| Acompte et saisie — carte 552 (`/rh-suivi`) | element_paie_type | Type de l'élément de paie (acompte, saisie_arret…). |
+| Acompte et saisie — carte 552 (`/rh-suivi`) | montant | Montant de l'élément de paie. |
+| Acompte et saisie — carte 552 (`/rh-suivi`) | code_mission | Code de la mission rattachée à l'élément de paie (question Metabase 603). |
+| Acompte et saisie — carte 552 (`/rh-suivi`) | Combiné … Prenom, … Nom (Salarié) | Prénom + nom. |
+| Expiration identité — carte 553 (`/rrh`, `/rh-suivi`) | id | Identifiant technique du salarié. Une ligne par salarié de nationalité autre que française, planifié sur un lot dans les 50 prochains jours, dont la validité du document d'identité est vide ou tombe dans moins de 90 jours. |
+| Expiration identité — carte 553 (`/rrh`, `/rh-suivi`) | prenom / nom | Prénom et nom du salarié. |
+| Expiration identité — carte 553 (`/rrh`, `/rh-suivi`) | validite_identite | Date de validité du document d'identité saisie dans le dossier personnel. |
+| Expiration identité — carte 553 (`/rrh`, `/rh-suivi`) | max | Date du dernier lot (journée planifiée) du salarié. |
+| Expiration identité — carte 553 (`/rrh`, `/rh-suivi`) | Combiné … Prenom, … Nom (Salarié) | Prénom + nom. |
+| Expiration identité — carte 553 (`/rrh`, `/rh-suivi`) | délai fin de validité | Nombre de jours entre aujourd'hui et la date de validité (négatif si déjà expiré, vide si non renseignée). |
+| Export de paie — compléments sur `/rrh` (CozLab) | Prime RE | Valeur de la carte 290 + `mission_bonuses.leader_bonus` (base CozLab), ajouté une seule fois, sur le dernier mois travaillé de la mission (`src/lib/rrh-cozlab.js`). |
+| Export de paie — compléments sur `/rrh` (CozLab) | Prime Exceptionnelle | Valeur de la carte 290 + prime BYOD (aussi sur `/rh-export`) + `mission_bonuses.exceptional_bonus` (dernier mois travaillé de la mission) + prime référent : 1 € par heure rémunérée du mois si le salarié est référent sur la mission. |
+| Export de paie — compléments sur `/rrh` (CozLab) | Indemnités grand déplacement | 14 € × jours travaillés sur la mission si `travel_allowance` = oui dans CozLab, sinon 0 (la case « hébergé » du contrat est ignorée). |
+| Export de paie — compléments sur `/rrh` (CozLab) | Mutuelle CDI | `employees.has_mutuelle` (CozLab) quand le salarié y figure, sinon valeur de la carte 290. |
+| Export de paie — compléments sur `/rrh` (CozLab) | Observations sur la fin de contrat / Commentaires éventuels | Textes saisis dans CozLab (`mission_employee_notes.contract_end_notes` / `comments`), recopiés sur toutes les lignes du salarié pour la mission. |
+
 ## Formats d'affichage
 
 Taux réel : 3 décimales · taux de transformation : sans décimale · ratio h, taux de présence, % −25 ans, taux de complétion : en %, 1 décimale · don moyen : en €, 2 décimales · âge médian et âge moyen : 1 décimale · comptages : nombres entiers.
@@ -164,7 +253,7 @@ Taux réel : 3 décimales · taux de transformation : sans décimale · ratio h,
 - `/client` ignore la journée en cours, d'où un petit écart de taux réel avec les autres dashboards en cours de journée.
 - Objectifs par jour : simple approximation, la base ne contient pas d'objectif journalier.
 
-_La page `/indicateurs` est générée depuis ce fichier : après toute modification, relancer `python3 scripts/build-indicateurs.py` puis commit._
+_La page `/indicateurs` est générée depuis ce fichier (onglet Indicateurs) et depuis la section « Exports » + `EXPORT-SILAE.md` (onglet Exports, `/indicateurs#exports`) : après toute modification de l'un d'eux, relancer `python3 scripts/build-indicateurs.py` puis commit._
 
 **Onglets Synthèse et Mission de `/anne` (11/2026, demande d'Anne, liste du 20/11)** — définitions propres à `/anne` : *Nb heures contractuelles* = lots × 7 h ; *Taux payé* = BS réels ÷ heures rémunérées ; *Taux absence total* = journées sans heure payée avec un code d'absence renseigné ÷ tous les lots (quel que soit le code d'absence ou l'absence renseignée), sans aucune exclusion ; *Nb FPE total* = nombre de contrats avec un avenant de fin de période d'essai **signé ou publié** (même règle que le Taux de FPE et le badge FPE, désormais sur tous les dashboards) ; *Volume contractuel* = objectif de BS de la mission (objectif théorique) ; *Prix BS* (Synthèse uniquement) = montant validé ÷ BS réels ; *Nb heures rémunérées* = heures rémunérées uniquement (colonne unique) ; noms RE/RM au format Prénom NOM. Objectif et volume contractuel sont comptés une fois par mission (dans la première période où elle a des lots quand on regroupe par date). Le champ « bleu » d'Anne n'est pas distingué : les noms de colonnes suivent sa liste.
 

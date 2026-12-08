@@ -50,7 +50,35 @@ for i in data['indicateurs']:
         else: print('infobulle introuvable:', lab, '(', i['n'], ')')
     i['tt'] = tt
 
+# onglet Exports : section « Exports » de la note + tableaux de EXPORT-SILAE.md (cartes 290, 540, 384)
+def table_rows(txt):
+    out = []
+    for l in txt.splitlines():
+        if not l.startswith('|') or l.startswith('|---'):
+            continue
+        out.append([x.strip() for x in re.split(r'(?<!\\) \| ', l.strip().strip('|').strip())])
+    return out[1:]  # sans l'en-tête
+
+exports = []
+for c in table_rows(section('Exports')):
+    if len(c) >= 3:
+        exports.append({'x': inline(c[0]), 'c': inline(c[1]), 'f': inline(c[2]), 'fmt': '', 'e': ''})
+silae = (root / 'EXPORT-SILAE.md').read_text(encoding='utf-8')
+SILAE = [
+    ('Onglet « Export de paie » — carte Metabase 290', 'Export de paie — carte 290 (`/rrh`, `/rh-export`)'),
+    ('Onglet « Export de paie » — tableau « Absences (export paie 2) » — carte Metabase 540', 'Absences (feuille 2 de l\'export de paie) — carte 540 (`/rrh`, `/rh-export`)'),
+    ('Onglet « Export DPAE » — carte Metabase 384', 'Export DPAE — carte 384 (`/rrh`, `/rh-export`)'),
+]
+for title, label in SILAE:
+    m = re.search(r'^## ' + re.escape(title) + r'\n(.*?)(?=^## |\Z)', silae, re.S | re.M)
+    if not m:
+        print('ATTENTION section introuvable dans EXPORT-SILAE.md :', title); continue
+    for c in table_rows(m.group(1)):
+        if len(c) >= 5:
+            exports.append({'x': inline(label), 'c': inline(c[0]), 'f': inline(c[3].replace('\\|', '|')), 'fmt': inline(c[2].replace('\\|', '|')), 'e': inline(c[4].replace('\\|', '|'))})
+data['exports'] = exports
+
 page = open(root / 'scripts' / 'indicateurs.template.html', encoding='utf-8').read()
 out = page.replace('/*__DATA__*/null', json.dumps(data, ensure_ascii=False))
 (root / 'public' / 'indicateurs.html').write_text(out, encoding='utf-8')
-print(len(rows), 'indicateurs,', len(tipmap), 'infobulles')
+print(len(rows), 'indicateurs,', len(exports), 'champs d\'export,', len(tipmap), 'infobulles')

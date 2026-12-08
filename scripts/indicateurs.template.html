@@ -22,18 +22,23 @@
   .sub b{color:var(--text);}
   code{background:var(--surface-2);padding:1px 4px;border-radius:var(--sharp);font-size:11.5px;}
   .tt{margin:0 0 4px;} .tt b{font-weight:700;}
+  .tabs{display:flex;gap:4px;margin:0 0 8px;}
+  .tabs button{font:inherit;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:6px 12px;border:1px solid var(--line);background:#fff;border-radius:var(--sharp);cursor:pointer;color:var(--muted);}
+  .tabs button.on{background:var(--text);border-color:var(--text);color:#fff;}
+  td.x{color:var(--muted);font-size:11.5px;min-width:160px;}
   .empty{text-align:center;color:var(--muted);padding:30px;font-size:13px;}
 </style>
 </head>
 <body>
 <header>
   <h1>Indicateurs <em>◆</em> définitions</h1>
+  <div class="tabs"><button type="button" data-tab="indicateurs" class="on">Indicateurs</button><button type="button" data-tab="exports">Exports</button></div>
   <input type="search" id="q" placeholder="Rechercher un indicateur, une table, une variable, un dashboard…" autofocus>
   <div class="count" id="count"></div>
 </header>
 <main>
   <table>
-    <thead><tr><th>Indicateur</th><th>Formule de calcul</th><th>Format d’affichage</th><th>Définition technique</th><th>Tooltips associés</th></tr></thead>
+    <thead id="head"></thead>
     <tbody id="list"></tbody>
   </table>
 </main>
@@ -51,11 +56,31 @@
 var DATA = /*__DATA__*/null;
 var strip = function(s){ return s.replace(/<[^>]+>/g,''); };
 var norm = function(s){ return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''); };
+var TAB = location.hash === '#exports' ? 'exports' : 'indicateurs';
+var HEAD = {
+  indicateurs: '<tr><th>Indicateur</th><th>Formule de calcul</th><th>Format d’affichage</th><th>Définition technique</th><th>Tooltips associés</th></tr>',
+  exports: '<tr><th>Export</th><th>Champ</th><th>Comment il est renseigné</th><th>Format</th></tr>'
+};
+var PH = { indicateurs: 'Rechercher un indicateur, une table, une variable, un dashboard…', exports: 'Rechercher un export, un champ, une table, un dashboard…' };
+function matcher(q){ var terms = norm(q).split(/\s+/).filter(Boolean); return function(hay){ hay = norm(hay); return terms.every(function(t){ return hay.indexOf(t) >= 0; }); }; }
 function render(q){
-  var terms = norm(q).split(/\s+/).filter(Boolean);
+  var ok = matcher(q);
+  document.getElementById('head').innerHTML = HEAD[TAB];
+  document.getElementById('q').placeholder = PH[TAB];
+  if (TAB === 'exports') {
+    var rows = (DATA.exports || []).filter(function(x){ return ok(strip([x.x,x.c,x.f,x.fmt,x.e].join(' '))); });
+    var nx = {}; rows.forEach(function(x){ nx[x.x] = 1; });
+    document.getElementById('count').textContent = rows.length + ' champ' + (rows.length>1?'s':'') + ' sur ' + DATA.exports.length + ' · ' + Object.keys(nx).length + ' export' + (Object.keys(nx).length>1?'s':'');
+    var prev = null;
+    document.getElementById('list').innerHTML = rows.length ? rows.map(function(x){
+      var first = x.x !== prev; prev = x.x;
+      return '<tr><td class="x"'+(first?' style="color:var(--text);font-weight:700;"':'')+'>'+x.x+'</td><td class="n">'+x.c+'</td><td>'+x.f+'</td>'
+        +'<td>'+(x.fmt||'<span class="sub">—</span>')+(x.e?'<span class="sub"><b>Exemple :</b> '+x.e+'</span>':'')+'</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="empty">Aucun champ ne correspond.</td></tr>';
+    return;
+  }
   var shown = DATA.indicateurs.filter(function(i){
-    var hay = norm([i.n,strip(i.d),strip(i.p),i.f,i.v,i.e,i.fmt,i.tt.map(function(x){return x.l+' '+x.t;}).join(' ')].join(' '));
-    return terms.every(function(t){ return hay.indexOf(t) >= 0; });
+    return ok([i.n,strip(i.d),strip(i.p),i.f,i.v,i.e,i.fmt,i.tt.map(function(x){return x.l+' '+x.t;}).join(' ')].join(' '));
   });
   document.getElementById('count').textContent = shown.length + ' indicateur' + (shown.length>1?'s':'') + ' sur ' + DATA.indicateurs.length;
   document.getElementById('list').innerHTML = shown.length ? shown.map(function(i){
@@ -66,8 +91,15 @@ function render(q){
       +'<td>'+(i.tt.length?i.tt.map(function(x){return '<div class="tt"><b>'+x.l+'</b> : '+x.t+'</div>';}).join(''):'<span class="sub">—</span>')+'</td></tr>';
   }).join('') : '<tr><td colspan="5" class="empty">Aucun indicateur ne correspond.</td></tr>';
 }
+function setTab(tab){
+  TAB = tab;
+  Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function(b){ b.classList.toggle('on', b.getAttribute('data-tab') === tab); });
+  history.replaceState(null, '', location.pathname + location.search + (tab === 'exports' ? '#exports' : ''));
+  render(document.getElementById('q').value);
+}
+Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function(b){ b.addEventListener('click', function(){ setTab(b.getAttribute('data-tab')); }); });
 document.getElementById('q').addEventListener('input', function(e){ render(e.target.value); });
-render('');
+setTab(TAB);
 </script>
 </body>
 </html>
