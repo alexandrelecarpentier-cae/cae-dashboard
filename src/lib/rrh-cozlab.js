@@ -18,6 +18,10 @@
 //      travel_allowance = oui (CozLab seule source, « hébergé » du contrat ignoré) ;
 //      sinon 0.
 //    Tout s'ajoute aux valeurs existantes (éléments de paie, prime BYOD).
+// 3) « Observations sur la fin de contrat » = mission_employee_notes.contract_end_notes
+//    et « Commentaires éventuels » = mission_employee_notes.comments (une ligne par
+//    salarié et par mission), recopiés tels que saisis sur toutes les lignes du salarié
+//    pour cette mission. Rien de saisi : colonne laissée vide.
 // ---------------------------------------------------------------
 import { runQueryOnDatabase, COZLAB_DATABASE_ID, DATABASE_ID } from './metabase.js';
 import { RE_UUID } from './metabase.js';
@@ -36,6 +40,13 @@ FROM mission_bonuses b
 JOIN employees e ON e.id = b.employee_id
 JOIN missions m ON m.id = b.mission_id
 WHERE e.cozapp_uid IS NOT NULL AND m.cozapp_uid IS NOT NULL`;
+const SQL_NOTES = `
+SELECT e.cozapp_uid AS uid, m.cozapp_uid AS mission_uid, n.contract_end_notes, n.comments
+FROM mission_employee_notes n
+JOIN employees e ON e.id = n.employee_id
+JOIN missions m ON m.id = n.mission_id
+WHERE e.cozapp_uid IS NOT NULL AND m.cozapp_uid IS NOT NULL
+  AND (NULLIF(TRIM(n.contract_end_notes), '') IS NOT NULL OR NULLIF(TRIM(n.comments), '') IS NOT NULL)`;
 
 export async function applyRrhCozlab(env, rows, url) {
   if (!Array.isArray(rows) || !rows.length) return rows;
@@ -86,6 +97,26 @@ GROUP BY 1, 2, 3`;
       const mat = uidToMat.get(lc(x.uid)), code = codeOf.get(lc(x.mid));
       if (mat && code) stats.set(`${mat}|${code}|${x.ym}`, x);
     }
+  }
+
+  // 3) Observations de fin de contrat et commentaires (texte saisi dans CozLab)
+  const notes = [];
+  for (const n of await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_NOTES)) {
+    const uid = lc(n.uid), mid = lc(n.mission_uid);
+    if (uidToMat.has(uid) && RE_UUID.test(mid)) notes.push({ ...n, uid, mid });
+  }
+  const noteOf = new Map(); // matricule|code -> note
+  for (let i = 0; i < notes.length; i += 400) {
+    const chunk = notes.slice(i, i + 400);
+    const codes = await runQueryOnDatabase(env, DATABASE_ID, `SELECT id, code_mission FROM missions WHERE id IN (${chunk.map((n) => `'${n.mid}'`).join(', ')})`);
+    const codeOf = new Map(codes.map((c) => [lc(c.id), norm(c.code_mission)]));
+    for (const n of chunk) if (codeOf.has(n.mid)) noteOf.set(`${uidToMat.get(n.uid)}|${codeOf.get(n.mid)}`, n);
+  }
+  for (const r of out) {
+    const n = noteOf.get(`${norm(r.Matricule)}|${norm(r['Codes analytiques'])}`);
+    if (!n) continue;
+    if (norm(n.contract_end_notes)) r['Observations sur la fin de contrat'] = n.contract_end_notes;
+    if (norm(n.comments)) r['Commentaires éventuels'] = n.comments;
   }
 
   const verse = new Set(); // prime RE / exceptionnelle de mission : une seule fois
