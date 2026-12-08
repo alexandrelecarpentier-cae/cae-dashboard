@@ -226,7 +226,7 @@ Les codes marqués **À RENSEIGNER** dépendent du paramétrage du dossier de pa
 
 ## Compléments CozLab sur /rrh (12/2026)
 
-Uniquement sur l'onglet Export de paie de /rrh (`/api/rh-export?tab=paie&src=rrh`, cf. `src/lib/rrh-cozlab.js`). Ils sont lus dans la base « CozLab Production » (Metabase db 15), avec un rapprochement par matricule et par code mission :
+Rapprochement CozLab ↔ Production par uid CozApp (employees.cozapp_uid = utilisateur_id, missions.cozapp_uid = missions.id). Uniquement sur l'onglet Export de paie de /rrh (`/api/rh-export?tab=paie&src=rrh`, cf. `src/lib/rrh-cozlab.js`). Ils sont lus dans la base « CozLab Production » (Metabase db 15), avec un rapprochement par matricule et par code mission :
 - **Mutuelle CDI** = `employees.has_mutuelle`.
 - **Prime RE** + `mission_bonuses.leader_bonus`, et **Prime Exceptionnelle** + `exceptional_bonus` : versées une seule fois, sur le dernier mois travaillé de la mission.
 - **Prime référent** (`referent` et `referent_bonus`) : 1 € par heure rémunérée dans le mois, ajouté à Prime Exceptionnelle.

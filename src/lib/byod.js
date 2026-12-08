@@ -16,9 +16,10 @@
 //     = prime sur tous les jours travaillés, « jamais » = aucune prime.
 // Le choix accepte / refuse n'existe que dans la base « CozLab Production »
 // (db 15, table byod_charters) : la carte 290 (db 3) ne peut pas la lire,
-// d'où cet ajout côté Worker. Rapprochement par matricule.
+// d'où cet ajout côté Worker. Rapprochement salarié : employees.cozapp_uid
+// (CozLab) = utilisateur_id (Production) ; la ligne d'export est retrouvée par matricule.
 // ---------------------------------------------------------------
-import { runQueryOnDatabase, COZLAB_DATABASE_ID, DATABASE_ID } from './metabase.js';
+import { runQueryOnDatabase, COZLAB_DATABASE_ID, DATABASE_ID, RE_UUID } from './metabase.js';
 
 export const PRIME_BYOD = 15;
 export const JOURS_REFERENCE = 21;
@@ -27,16 +28,16 @@ const COL = 'Prime Exceptionnelle';
 const RE_MAT = /^[0-9A-Za-z_-]{1,20}$/;
 
 const SQL_CHARTES = `
-SELECT e.matricule, b.choice, b.signed_at
+SELECT e.cozapp_uid AS uid, b.choice, b.signed_at
 FROM byod_charters b
 JOIN employees e ON e.id = b.employee_id
-WHERE e.matricule IS NOT NULL AND b.signed_at IS NOT NULL
-ORDER BY e.matricule, b.signed_at`;
+WHERE e.cozapp_uid IS NOT NULL AND b.signed_at IS NOT NULL
+ORDER BY e.cozapp_uid, b.signed_at`;
 
-const SQL_PREF = `SELECT matricule, byod_preference FROM employees WHERE matricule IS NOT NULL AND byod_preference IN ('toujours', 'jamais')`;
+const SQL_PREF = `SELECT cozapp_uid AS uid, byod_preference FROM employees WHERE cozapp_uid IS NOT NULL AND byod_preference IN ('toujours', 'jamais')`;
 
-const normMat = (m) => String(m ?? '').trim();
-const pad = (n) => String(n).padStart(2, '0');
+export const normMat = (m) => String(m ?? '').trim();
+export const pad = (n) => String(n).padStart(2, '0');
 export const round2 = (x) => Math.round(x * 100) / 100;
 
 export function toNumber(v) {
@@ -49,6 +50,18 @@ export function toNumber(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+// Matricules de l'export -> utilisateur_id Production (= cozapp_uid CozLab)
+export async function uidsByMatricule(env, rows) {
+  const mats = [...new Set(rows.map((r) => normMat(r && r.Matricule)).filter((m) => RE_MAT.test(m)))];
+  const uidToMat = new Map();
+  for (let i = 0; i < mats.length; i += 500) {
+    const list = mats.slice(i, i + 500).map((m) => `'${m}'`).join(', ');
+    const res = await runQueryOnDatabase(env, DATABASE_ID, `SELECT matricule, utilisateur_id FROM utilisateur_informations_rh WHERE matricule IN (${list})`);
+    for (const x of res) if (RE_UUID.test(String(x.utilisateur_id))) uidToMat.set(String(x.utilisateur_id).toLowerCase(), normMat(x.matricule));
+  }
+  return uidToMat;
+}
+
 // Date (jour) de signature en heure de Paris, AAAA-MM-JJ
 function parisDay(ts) {
   return new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts));
@@ -57,27 +70,28 @@ function parisDay(ts) {
 export async function addPrimeByod(env, rows) {
   if (!Array.isArray(rows) || !rows.length) return { rows, count: 0 };
 
-  // 1) charte la plus récente de chaque salarié présent dans l'export
-  const mats = new Set(rows.map((r) => normMat(r && r.Matricule)).filter((m) => RE_MAT.test(m)));
+  // 1) début de la prime par salarié (uid CozApp)
+  const uidToMat = await uidsByMatricule(env, rows);
   const charters = await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_CHARTES);
-  const sig = new Map(); // matricule -> jour de signature (charte acceptée)
+  const sig = new Map(); // uid -> jour de début (AAAA-MM-JJ)
   // une charte est signée à chaque mission : la prime court depuis la première charte acceptée
   // qui suit le dernier refus (une nouvelle charte acceptée ne remet pas le compteur à zéro)
-  for (const c of charters) { // triées par matricule puis signed_at
-    const k = normMat(c.matricule);
-    if (!mats.has(k)) continue;
+  for (const c of charters) { // triées par uid puis signed_at
+    const k = String(c.uid).trim().toLowerCase();
+    if (!uidToMat.has(k)) continue;
     if (c.choice !== 'accepte') sig.delete(k);
     else if (!sig.has(k)) sig.set(k, parisDay(c.signed_at));
   }
   // réglage du salarié (employees.byod_preference) : « toujours » = prime sur tous les jours
   // travaillés, même sans charte ; « jamais » = pas de prime ; vide = selon la charte
   for (const e of await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_PREF)) {
-    const k = normMat(e.matricule);
-    if (!mats.has(k)) continue;
+    const k = String(e.uid).trim().toLowerCase();
+    if (!uidToMat.has(k)) continue;
     if (e.byod_preference === 'jamais') sig.delete(k);
     else if (e.byod_preference === 'toujours') sig.set(k, '1900-01-01');
   }
   if (!sig.size) return { rows, count: 0 };
+  const matsPrime = new Set([...sig.keys()].map((u) => uidToMat.get(u)));
 
   // 2) mois couverts par l'export
   const yms = rows.map((r) => [parseInt(String(r && r.FILTRE_ANNEE).replace(/\D/g, ''), 10), parseInt(r && r.FILTRE_MOIS, 10)]).filter(([y, m]) => y && m);
@@ -87,27 +101,32 @@ export async function addPrimeByod(env, rows) {
   const from = `${Math.floor(kmin / 12)}-${pad((kmin % 12) + 1)}-01`;
   const to = `${Math.floor(kmax / 12)}-${pad((kmax % 12) + 1)}-01`;
 
-  // 3) jours travaillés depuis la signature, par salarié / mission / mois (base Production)
-  // valeurs injectées : matricules filtrés par RE_MAT, dates générées ici (AAAA-MM-JJ)
-  const values = [...sig].map(([m, d]) => `('${m}', '${d}'::date)`).join(', ');
-  const sql = `
-WITH sig(matricule, d) AS (VALUES ${values})
-SELECT r.matricule, m.code_mission, TO_CHAR(l.date, 'YYYY-MM') AS ym, COUNT(DISTINCT l.date) AS jours
+  // 3) jours travaillés depuis le début, par salarié / mission / mois (base Production)
+  // valeurs injectées : uid validés par RE_UUID, dates générées ici (AAAA-MM-JJ)
+  const jours = new Map();
+  const entries = [...sig].filter(([u]) => RE_UUID.test(u));
+  for (let i = 0; i < entries.length; i += 400) {
+    const values = entries.slice(i, i + 400).map(([u, d]) => `('${u}'::uuid, '${d}'::date)`).join(', ');
+    const sql = `
+WITH sig(uid, d) AS (VALUES ${values})
+SELECT l.utilisateur_id AS uid, m.code_mission, TO_CHAR(l.date, 'YYYY-MM') AS ym, COUNT(DISTINCT l.date) AS jours
 FROM lots l
-JOIN utilisateur_informations_rh r ON r.utilisateur_id = l.utilisateur_id
-JOIN sig ON sig.matricule = r.matricule
+JOIN sig ON sig.uid = l.utilisateur_id
 JOIN missions m ON m.id = l.mission_id
 WHERE l.date >= sig.d AND l.date >= '${from}' AND l.date < '${to}'
   AND l.presence_recruteur = true AND l.nombre_horaires_remuneration > 0
 GROUP BY 1, 2, 3`;
-  const jours = new Map();
-  for (const j of await runQueryOnDatabase(env, DATABASE_ID, sql)) jours.set(`${normMat(j.matricule)}|${j.code_mission}|${j.ym}`, Number(j.jours) || 0);
+    for (const j of await runQueryOnDatabase(env, DATABASE_ID, sql)) {
+      const mat = uidToMat.get(String(j.uid).toLowerCase());
+      if (mat) jours.set(`${mat}|${j.code_mission}|${j.ym}`, Number(j.jours) || 0);
+    }
+  }
 
   // 4) forfait par jour travaillé, ligne par ligne (chaque mission selon ses jours)
   let count = 0;
   const out = rows.map((r) => {
     const mat = normMat(r && r.Matricule);
-    if (!sig.has(mat)) return r;
+    if (!matsPrime.has(mat)) return r;
     const y = parseInt(String(r.FILTRE_ANNEE).replace(/\D/g, ''), 10), m = parseInt(r.FILTRE_MOIS, 10);
     if (!y || !m) return r;
     const j = jours.get(`${mat}|${r['Codes analytiques']}|${y}-${pad(m)}`) || 0;

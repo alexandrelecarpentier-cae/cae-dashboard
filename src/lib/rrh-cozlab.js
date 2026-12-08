@@ -3,10 +3,12 @@
 // compléments lus dans la base « CozLab Production » (db 15). Règles
 // décidées par Alex (12/2026). /rh-export garde les valeurs de la carte 290.
 //
-// 1) « Mutuelle CDI » = employees.has_mutuelle (OUI / NON), par matricule.
+// Rapprochement : employees.cozapp_uid = utilisateur_id et missions.cozapp_uid =
+// missions.id (Production) ; la ligne d'export est retrouvée par matricule + code mission.
+// 1) « Mutuelle CDI » = employees.has_mutuelle (OUI / NON).
 //    Salarié absent de employees : valeur de la carte 290 conservée.
-// 2) Primes de mission_bonuses (une ligne par salarié et par mission ; rapprochement
-//    matricule + code mission). Pas de ligne = aucune prime CozLab.
+// 2) Primes de mission_bonuses (une ligne par salarié et par mission).
+//    Pas de ligne = aucune prime CozLab.
 //    - Prime RE += leader_bonus, Prime Exceptionnelle += exceptional_bonus :
 //      versées UNE fois, sur le dernier mois travaillé de la mission (dernier
 //      jour avec recruteur présent et heures rémunérées > 0, toutes dates).
@@ -18,9 +20,9 @@
 //    Tout s'ajoute aux valeurs existantes (éléments de paie, prime BYOD).
 // ---------------------------------------------------------------
 import { runQueryOnDatabase, COZLAB_DATABASE_ID, DATABASE_ID } from './metabase.js';
-import { toNumber, round2 } from './byod.js';
+import { RE_UUID } from './metabase.js';
+import { toNumber, round2, uidsByMatricule } from './byod.js';
 
-const RE_KEY = /^[0-9A-Za-z_-]{1,30}$/;
 const norm = (v) => String(v ?? '').trim();
 const ymOf = (r) => {
   const y = parseInt(String(r.FILTRE_ANNEE).replace(/\D/g, ''), 10), m = parseInt(r.FILTRE_MOIS, 10);
@@ -31,51 +33,60 @@ const setNum = (r, col, add) => {
   r[col] = typeof r[col] === 'number' || r[col] == null ? v : String(v);
 };
 
-const SQL_MUTUELLE = 'SELECT matricule, has_mutuelle FROM employees WHERE matricule IS NOT NULL AND has_mutuelle IS NOT NULL';
+const SQL_MUTUELLE = 'SELECT cozapp_uid AS uid, has_mutuelle FROM employees WHERE cozapp_uid IS NOT NULL AND has_mutuelle IS NOT NULL';
 const SQL_BONUSES = `
-SELECT e.matricule, m.code, b.travel_allowance, b.referent, b.referent_bonus, b.leader_bonus, b.exceptional_bonus
+SELECT e.cozapp_uid AS uid, m.cozapp_uid AS mission_uid, b.travel_allowance, b.referent, b.referent_bonus, b.leader_bonus, b.exceptional_bonus
 FROM mission_bonuses b
 JOIN employees e ON e.id = b.employee_id
 JOIN missions m ON m.id = b.mission_id
-WHERE e.matricule IS NOT NULL AND m.code IS NOT NULL`;
+WHERE e.cozapp_uid IS NOT NULL AND m.cozapp_uid IS NOT NULL`;
 
 export async function applyRrhCozlab(env, rows) {
   if (!Array.isArray(rows) || !rows.length) return rows;
   const out = rows.map((r) => ({ ...r }));
 
+  const uidToMat = await uidsByMatricule(env, out);
+  const lc = (v) => String(v ?? '').trim().toLowerCase();
+
   // 1) Mutuelle
   const mut = new Map();
-  for (const e of await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_MUTUELLE)) mut.set(norm(e.matricule), e.has_mutuelle);
+  for (const e of await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_MUTUELLE)) {
+    const mat = uidToMat.get(lc(e.uid));
+    if (mat) mut.set(mat, e.has_mutuelle);
+  }
   for (const r of out) { const v = mut.get(norm(r.Matricule)); if (v != null) r['Mutuelle CDI'] = v ? 'OUI' : 'NON'; }
 
-  // 2) Primes de mission
-  const inExport = new Set(out.map((r) => `${norm(r.Matricule)}|${norm(r['Codes analytiques'])}`));
-  const bonus = new Map();
+  // 2) Primes de mission : lignes CozLab des salariés de l'export
+  const lignes = [];
   for (const b of await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_BONUSES)) {
-    const k = `${norm(b.matricule)}|${norm(b.code)}`;
-    if (inExport.has(k)) bonus.set(k, b);
+    const uid = lc(b.uid), mid = lc(b.mission_uid);
+    if (uidToMat.has(uid) && RE_UUID.test(uid) && RE_UUID.test(mid)) lignes.push({ ...b, uid, mid });
   }
-
-  // heures du mois et dernier mois travaillé (base Production), pour les couples ayant une ligne de primes
-  const stats = new Map();
-  const pairs = [...bonus.keys()].map((k) => k.split('|')).filter(([m, c]) => RE_KEY.test(m) && RE_KEY.test(c));
-  for (let i = 0; i < pairs.length; i += 400) {
-    const values = pairs.slice(i, i + 400).map(([m, c]) => `('${m}', '${c}')`).join(', ');
+  // heures du mois, dernier mois travaillé et code de la mission (base Production)
+  const bonus = new Map(); // matricule|code -> ligne de primes
+  const stats = new Map(); // matricule|code|AAAA-MM -> { heures, dernier_mois }
+  for (let i = 0; i < lignes.length; i += 400) {
+    const chunk = lignes.slice(i, i + 400);
+    const values = chunk.map((b) => `('${b.uid}'::uuid, '${b.mid}'::uuid)`).join(', ');
+    const codes = await runQueryOnDatabase(env, DATABASE_ID, `SELECT id, code_mission FROM missions WHERE id IN (${chunk.map((b) => `'${b.mid}'`).join(', ')})`);
+    const codeOf = new Map(codes.map((c) => [lc(c.id), norm(c.code_mission)]));
+    for (const b of chunk) if (codeOf.has(b.mid)) bonus.set(`${uidToMat.get(b.uid)}|${codeOf.get(b.mid)}`, b);
     const sql = `
-WITH cible(matricule, code) AS (VALUES ${values}),
+WITH cible(uid, mid) AS (VALUES ${values}),
 t AS (
-  SELECT r.matricule, m.code_mission AS code, l.date, COALESCE(l.nombre_horaires_remuneration, 0) AS h
+  SELECT l.utilisateur_id AS uid, l.mission_id AS mid, l.date, COALESCE(l.nombre_horaires_remuneration, 0) AS h
   FROM lots l
-  JOIN utilisateur_informations_rh r ON r.utilisateur_id = l.utilisateur_id
-  JOIN missions m ON m.id = l.mission_id
-  JOIN cible c ON c.matricule = r.matricule AND c.code = m.code_mission
+  JOIN cible c ON c.uid = l.utilisateur_id AND c.mid = l.mission_id
   WHERE l.presence_recruteur = true AND l.nombre_horaires_remuneration > 0
 )
-SELECT matricule, code, TO_CHAR(date, 'YYYY-MM') AS ym, SUM(h) AS heures,
-  (SELECT TO_CHAR(MAX(t2.date), 'YYYY-MM') FROM t t2 WHERE t2.matricule = t.matricule AND t2.code = t.code) AS dernier_mois
+SELECT uid, mid, TO_CHAR(date, 'YYYY-MM') AS ym, SUM(h) AS heures,
+  (SELECT TO_CHAR(MAX(t2.date), 'YYYY-MM') FROM t t2 WHERE t2.uid = t.uid AND t2.mid = t.mid) AS dernier_mois
 FROM t
 GROUP BY 1, 2, 3`;
-    for (const s of await runQueryOnDatabase(env, DATABASE_ID, sql)) stats.set(`${norm(s.matricule)}|${norm(s.code)}|${s.ym}`, s);
+    for (const x of await runQueryOnDatabase(env, DATABASE_ID, sql)) {
+      const mat = uidToMat.get(lc(x.uid)), code = codeOf.get(lc(x.mid));
+      if (mat && code) stats.set(`${mat}|${code}|${x.ym}`, x);
+    }
   }
 
   const verse = new Set(); // prime RE / exceptionnelle de mission : une seule fois
