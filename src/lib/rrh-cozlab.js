@@ -21,13 +21,9 @@
 // ---------------------------------------------------------------
 import { runQueryOnDatabase, COZLAB_DATABASE_ID, DATABASE_ID } from './metabase.js';
 import { RE_UUID } from './metabase.js';
-import { toNumber, round2, uidsByMatricule } from './byod.js';
+import { toNumber, round2, uidsByMatricule, exportPeriods } from './byod.js';
 
 const norm = (v) => String(v ?? '').trim();
-const ymOf = (r) => {
-  const y = parseInt(String(r.FILTRE_ANNEE).replace(/\D/g, ''), 10), m = parseInt(r.FILTRE_MOIS, 10);
-  return y && m ? `${y}-${String(m).padStart(2, '0')}` : null;
-};
 const setNum = (r, col, add) => {
   const v = round2(toNumber(r[col]) + add);
   r[col] = typeof r[col] === 'number' || r[col] == null ? v : String(v);
@@ -41,11 +37,13 @@ JOIN employees e ON e.id = b.employee_id
 JOIN missions m ON m.id = b.mission_id
 WHERE e.cozapp_uid IS NOT NULL AND m.cozapp_uid IS NOT NULL`;
 
-export async function applyRrhCozlab(env, rows) {
+export async function applyRrhCozlab(env, rows, url) {
   if (!Array.isArray(rows) || !rows.length) return rows;
   const out = rows.map((r) => ({ ...r }));
 
   const uidToMat = await uidsByMatricule(env, out);
+  const per = exportPeriods(out, url);
+  const grp = per.mode === 'mois' ? "TO_CHAR(date, 'YYYY-MM')" : "'P'";
   const lc = (v) => String(v ?? '').trim().toLowerCase();
 
   // 1) Mutuelle
@@ -64,7 +62,7 @@ export async function applyRrhCozlab(env, rows) {
   }
   // heures du mois, dernier mois travaillé et code de la mission (base Production)
   const bonus = new Map(); // matricule|code -> ligne de primes
-  const stats = new Map(); // matricule|code|AAAA-MM -> { heures, dernier_mois }
+  const stats = new Map(); // matricule|code|période -> { heures, dernier_jour }
   for (let i = 0; i < lignes.length; i += 400) {
     const chunk = lignes.slice(i, i + 400);
     const values = chunk.map((b) => `('${b.uid}'::uuid, '${b.mid}'::uuid)`).join(', ');
@@ -79,9 +77,10 @@ t AS (
   JOIN cible c ON c.uid = l.utilisateur_id AND c.mid = l.mission_id
   WHERE l.presence_recruteur = true AND l.nombre_horaires_remuneration > 0
 )
-SELECT uid, mid, TO_CHAR(date, 'YYYY-MM') AS ym, SUM(h) AS heures,
-  (SELECT TO_CHAR(MAX(t2.date), 'YYYY-MM') FROM t t2 WHERE t2.uid = t.uid AND t2.mid = t.mid) AS dernier_mois
+SELECT uid, mid, ${grp} AS ym, SUM(h) AS heures,
+  (SELECT TO_CHAR(MAX(t2.date), 'YYYY-MM-DD') FROM t t2 WHERE t2.uid = t.uid AND t2.mid = t.mid) AS dernier_jour
 FROM t
+WHERE date >= '${per.from}' AND date < '${per.to}'
 GROUP BY 1, 2, 3`;
     for (const x of await runQueryOnDatabase(env, DATABASE_ID, sql)) {
       const mat = uidToMat.get(lc(x.uid)), code = codeOf.get(lc(x.mid));
@@ -90,16 +89,21 @@ GROUP BY 1, 2, 3`;
   }
 
   const verse = new Set(); // prime RE / exceptionnelle de mission : une seule fois
+  const vu = new Set();
   for (const r of out) {
     const k = `${norm(r.Matricule)}|${norm(r['Codes analytiques'])}`;
     const b = bonus.get(k);
     if (!b) { if ('Indemnités grand déplacement' in r) r['Indemnités grand déplacement'] = typeof r['Indemnités grand déplacement'] === 'number' ? 0 : '0'; continue; }
     if (!b.travel_allowance) r['Indemnités grand déplacement'] = typeof r['Indemnités grand déplacement'] === 'number' ? 0 : '0';
-    const ym = ymOf(r);
-    const s = ym && stats.get(`${k}|${ym}`);
-    if (!s) continue;
+    const pk = per.keyOf(r);
+    const s = pk && stats.get(`${k}|${pk}`);
+    if (!s || vu.has(`${k}|${pk}`)) continue; // heures : une seule fois par salarié / mission / période
+    vu.add(`${k}|${pk}`);
     if (b.referent && b.referent_bonus) setNum(r, 'Prime Exceptionnelle', Number(s.heures) || 0);
-    if (s.dernier_mois === ym && !verse.has(k)) {
+    // dernier mois travaillé : la période (mois de la ligne, ou période du filtre) contient le dernier jour travaillé
+    const dj = String(s.dernier_jour || '');
+    const dansPeriode = per.mode === 'mois' ? dj.slice(0, 7) === pk : dj >= per.from && dj < per.to;
+    if (dansPeriode && !verse.has(k)) {
       verse.add(k);
       if (b.leader_bonus != null) setNum(r, 'Prime RE', toNumber(b.leader_bonus));
       if (b.exceptional_bonus != null) setNum(r, 'Prime Exceptionnelle', toNumber(b.exceptional_bonus));

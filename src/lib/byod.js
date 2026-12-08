@@ -62,12 +62,53 @@ export async function uidsByMatricule(env, rows) {
   return uidToMat;
 }
 
+// Période des lignes de l'export. La carte 290 renvoie FILTRE_MOIS / FILTRE_ANNEE, mais pas le
+// dashboard (colonnes masquées) : on se rabat alors sur la période du filtre « date » de la requête.
+//   mode 'mois'    : clé AAAA-MM par ligne, calculs mois par mois ;
+//   mode 'periode' : clé unique 'P', calculs sur toute la période (sur la 1re ligne salarié/mission).
+const RE_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const ymd = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+function periodFromUrl(url) {
+  const raw = (url && url.searchParams.get('date')) || '';
+  const today = new Date(`${parisDay(Date.now())}T00:00:00Z`);
+  const add = (d, n) => new Date(d.getTime() + n * 86400000);
+  const y = today.getUTCFullYear(), m = today.getUTCMonth();
+  const mon = add(today, -((today.getUTCDay() + 6) % 7));
+  const P = {
+    today: [today, add(today, 1)], yesterday: [add(today, -1), today],
+    past7days: [add(today, -7), today], past30days: [add(today, -30), today],
+    thisweek: [mon, add(mon, 7)], lastweek: [add(mon, -7), mon],
+    thismonth: [new Date(Date.UTC(y, m, 1)), new Date(Date.UTC(y, m + 1, 1))],
+    lastmonth: [new Date(Date.UTC(y, m - 1, 1)), new Date(Date.UTC(y, m, 1))],
+    thisyear: [new Date(Date.UTC(y, 0, 1)), new Date(Date.UTC(y + 1, 0, 1))],
+    lastyear: [new Date(Date.UTC(y - 1, 0, 1)), new Date(Date.UTC(y, 0, 1))],
+  };
+  if (P[raw]) return { from: ymd(P[raw][0]), to: ymd(P[raw][1]) };
+  const [a, b] = raw.split('~');
+  if (RE_DAY.test(a || '')) { const e = RE_DAY.test(b || '') ? b : a; return { from: a, to: ymd(add(new Date(`${e}T00:00:00Z`), 1)) }; }
+  // pas de date : défaut de la carte 290 (« past1months~ » = mois précédent + mois en cours)
+  return { from: ymd(new Date(Date.UTC(y, m - 1, 1))), to: ymd(new Date(Date.UTC(y, m + 1, 1))) };
+}
+export function exportPeriods(rows, url) {
+  const ym = (r) => {
+    const y = parseInt(String(r && r.FILTRE_ANNEE).replace(/\D/g, ''), 10), m = parseInt(r && r.FILTRE_MOIS, 10);
+    return y && m ? `${y}-${pad(m)}` : null;
+  };
+  const yms = rows.map(ym).filter(Boolean);
+  if (yms.length === rows.length) {
+    const sorted = [...yms].sort(), last = sorted[sorted.length - 1];
+    const [ly, lm] = last.split('-').map(Number);
+    return { mode: 'mois', from: `${sorted[0]}-01`, to: lm === 12 ? `${ly + 1}-01-01` : `${ly}-${pad(lm + 1)}-01`, keyOf: ym };
+  }
+  return { mode: 'periode', ...periodFromUrl(url), keyOf: () => 'P' };
+}
+
 // Date (jour) de signature en heure de Paris, AAAA-MM-JJ
 function parisDay(ts) {
   return new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts));
 }
 
-export async function addPrimeByod(env, rows) {
+export async function addPrimeByod(env, rows, url) {
   const dbg = {};
   if (!Array.isArray(rows) || !rows.length) return { rows, count: 0, dbg };
 
@@ -96,14 +137,11 @@ export async function addPrimeByod(env, rows) {
   if (!sig.size) return { rows, count: 0, dbg };
   const matsPrime = new Set([...sig.keys()].map((u) => uidToMat.get(u)));
 
-  // 2) mois couverts par l'export
-  const yms = rows.map((r) => [parseInt(String(r && r.FILTRE_ANNEE).replace(/\D/g, ''), 10), parseInt(r && r.FILTRE_MOIS, 10)]).filter(([y, m]) => y && m);
-  dbg.yms = yms.length;
-  if (!yms.length) return { rows, count: 0, dbg };
-  const keyOf = ([y, m]) => y * 12 + (m - 1);
-  const kmin = Math.min(...yms.map(keyOf)), kmax = Math.max(...yms.map(keyOf)) + 1;
-  const from = `${Math.floor(kmin / 12)}-${pad((kmin % 12) + 1)}-01`;
-  const to = `${Math.floor(kmax / 12)}-${pad((kmax % 12) + 1)}-01`;
+  // 2) période de l'export
+  const per = exportPeriods(rows, url);
+  const { from, to } = per;
+  dbg.periode = { mode: per.mode, from, to };
+  const grp = per.mode === 'mois' ? "TO_CHAR(l.date, 'YYYY-MM')" : "'P'";
 
   // 3) jours travaillés depuis le début, par salarié / mission / mois (base Production)
   // valeurs injectées : uid validés par RE_UUID, dates générées ici (AAAA-MM-JJ)
@@ -113,7 +151,7 @@ export async function addPrimeByod(env, rows) {
     const values = entries.slice(i, i + 400).map(([u, d]) => `('${u}'::uuid, '${d}'::date)`).join(', ');
     const sql = `
 WITH sig(uid, d) AS (VALUES ${values})
-SELECT l.utilisateur_id AS uid, m.code_mission, TO_CHAR(l.date, 'YYYY-MM') AS ym, COUNT(DISTINCT l.date) AS jours
+SELECT l.utilisateur_id AS uid, m.code_mission, ${grp} AS ym, COUNT(DISTINCT l.date) AS jours
 FROM lots l
 JOIN sig ON sig.uid = l.utilisateur_id
 JOIN missions m ON m.id = l.mission_id
@@ -128,13 +166,14 @@ GROUP BY 1, 2, 3`;
 
   // 4) forfait par jour travaillé, ligne par ligne (chaque mission selon ses jours)
   let count = 0;
+  const done = new Set();
   const out = rows.map((r) => {
     const mat = normMat(r && r.Matricule);
     if (!matsPrime.has(mat)) return r;
-    const y = parseInt(String(r.FILTRE_ANNEE).replace(/\D/g, ''), 10), m = parseInt(r.FILTRE_MOIS, 10);
-    if (!y || !m) return r;
-    const j = jours.get(`${mat}|${r['Codes analytiques']}|${y}-${pad(m)}`) || 0;
-    if (!j) return r;
+    const k = `${mat}|${r['Codes analytiques']}|${per.keyOf(r)}`;
+    const j = jours.get(k) || 0;
+    if (!j || done.has(k)) return r; // une seule fois par salarié / mission / période
+    done.add(k);
     count++;
     const v = round2(toNumber(r[COL]) + TAUX_JOUR * j);
     return { ...r, [COL]: typeof r[COL] === 'number' ? v : String(v) };

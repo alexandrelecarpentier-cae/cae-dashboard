@@ -232,3 +232,4 @@ Rapprochement CozLab ↔ Production par uid CozApp (employees.cozapp_uid = utili
 - **Prime référent** (`referent` et `referent_bonus`) : 1 € par heure rémunérée dans le mois, ajouté à Prime Exceptionnelle.
 - **Indemnités grand déplacement** : versées seulement si `travel_allowance`, avec hébergé = oui (14 € × jours). Sans ligne `mission_bonuses`, elles valent 0.
 - **Prime BYOD** (sur /rrh et /rh-export, `src/lib/byod.js`) : 15 €/21 par jour travaillé depuis la signature de la charte acceptée. Le réglage `employees.byod_preference` est prioritaire : « toujours » ou « jamais ».
+- Le dashboard Metabase ne renvoie pas les colonnes FILTRE_MOIS / FILTRE_ANNEE (elles sont masquées). Les calculs CozLab se font alors sur la période du filtre « date », une fois par salarié et par mission. Pour un export mensuel, ça revient au même. Si la période couvre plusieurs mois, le total s'affiche sur la première ligne salarié / mission.
