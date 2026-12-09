@@ -53,10 +53,29 @@ par_mission as (
     sum(heures_rue_jour) as heures_rue,
     avg(nb_recruteurs_jour) as recruteurs_moyen_jour,
     min(date) as premiere_date, max(date) as derniere_date,
-    string_agg(date::text, ',' order by date) as dates_lots,
-    -- Même liste, enrichie : "AAAA-MM-JJ|nb_lots|1 ou 0 (vraie présence)".
-    string_agg(date::text || '|' || nb_lots_jour || '|' || case when presence_jour then '1' else '0' end, ',' order by date) as dates_detail
+    string_agg(date::text, ',' order by date) as dates_lots
   from jours_mission
+  group by 1
+),
+-- Jours autorisés (emplacements_missions.jours_disponibles, texte JJ/MM/AAAA)
+-- de chaque mission à cet emplacement, jusqu'à aujourd'hui inclus.
+jours_autorises as (
+  select distinct em.mission_id, to_date(j, 'DD/MM/YYYY') as date
+  from emplacements_missions em join e on em.emplacement_id = e.id
+  cross join lateral unnest(em.jours_disponibles) as j
+  where em.mission_id in (select mission_id from jours_mission)
+),
+-- Liste des dates affichées sur chaque carte = jours avec lots ∪ jours
+-- autorisés passés : "AAAA-MM-JJ|nb_lots présents|statut", statut 1 =
+-- vraie présence, 0 = lots tous notés absents, A = autorisé sans lot.
+dates_mission as (
+  select coalesce(jm.mission_id, ja.mission_id) as mission_id,
+    string_agg(coalesce(jm.date, ja.date)::text || '|' || coalesce(jm.nb_lots_jour, 0) || '|' ||
+      case when jm.presence_jour then '1' when jm.date is not null then '0' else 'A' end,
+      ',' order by coalesce(jm.date, ja.date)) as dates_detail
+  from jours_mission jm
+  full join (select * from jours_autorises where date <= CURRENT_DATE ${dateRange ? `and date between '${dateRange.from}' and '${dateRange.to}'` : ''}) ja
+    on ja.mission_id = jm.mission_id and ja.date = jm.date
   group by 1
 ),
 dons_mission as (
@@ -79,7 +98,7 @@ dons_m as (
   group by 1
 )
 select m.id as mission_id, m.code_mission, m.code_mission_client, m.statut_mission, cl.nom as client_nom,
-  pm.nb_jours, pm.heures_rue, pm.premiere_date, pm.derniere_date, pm.dates_lots, pm.dates_detail,
+  pm.nb_jours, pm.heures_rue, pm.premiere_date, pm.derniere_date, pm.dates_lots, dmi.dates_detail,
   pm.recruteurs_moyen_jour,
   coalesce(dm.bs_reel,0) as bs_reel,
   dm.don_moyen,
@@ -92,6 +111,7 @@ left join dons_m dmm on dmm.mission_id = pm.mission_id
 join missions m on m.id = pm.mission_id
 left join clients cl on cl.id = m.client_id
 left join dons_mission dm on dm.mission_id = pm.mission_id
+left join dates_mission dmi on dmi.mission_id = pm.mission_id
 where 1=1 ${excludeClientsClause('m')}
 order by pm.derniere_date desc;`;
 }
