@@ -1201,6 +1201,8 @@ async function handleQualite(url, env) {
     if (r.error) return jsonResponse({ error: 'recruteur invalide' }, 400);
     if (r.value) p.recruteur = r.value.replace(/[%_\\]/g, '');
   }
+  // Onglet Liste des dons : uniquement les dons bloqués.
+  if (q.get('bloque') === '1') p.bloque = true;
 
   try {
     const [rows, lists] = await Promise.all([

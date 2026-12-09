@@ -127,6 +127,8 @@
     border:1px solid var(--line); border-radius:var(--sharp); background:var(--surface-2); color:var(--text);}
   .chip b{font-family:ui-monospace,SFMono-Regular,Consolas,monospace; margin-left:4px;}
   .chip.active{border-color:var(--red); background:var(--red); color:#fff;}
+  .tag-bloque{display:inline-block; margin-left:6px; font-size:9px; font-weight:800; text-transform:uppercase; letter-spacing:.04em;
+    padding:2px 6px; background:var(--red); color:#fff; white-space:nowrap; vertical-align:middle;}
   .toolbar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;}
   .toolbar .count{font-size:12px; color:var(--muted);}
   .toolbar input{width:220px;}
@@ -403,12 +405,14 @@
   async function show(tab) {
     const section = TAB_SECTION[tab];
     // L'onglet « Salariés actifs » ne dépend d'aucun filtre : clé de cache fixe.
-    const key = section === 'actifs' ? 'actifs' : section + '?' + filterQuery();
+    // Liste des dons : « Bloqués uniquement » filtré en base (&bloque=1).
+    const extra = section === 'dons' && donsBloques ? '&bloque=1' : '';
+    const key = section === 'actifs' ? 'actifs' : section + '?' + filterQuery() + extra;
     if (cache[key]) { render(tab, cache[key]); return; }
     const seq = ++reqSeq;
     pane.innerHTML = '<div class="loading">Chargement depuis Metabase…' + (section === 'kpis' || section === 'qualite' ? '<br>(le contrôle « Doublon iban » parcourt toute la base des IBAN : 10 à 20 s)' : '') + '</div>';
     try {
-      const qs = filterQuery() + '&section=' + section + (lists ? '' : '&lists=1');
+      const qs = filterQuery() + extra + '&section=' + section + (lists ? '' : '&lists=1');
       const res = await fetch('/api/qualite?' + qs, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.message || data.error || 'Erreur inconnue');
@@ -469,6 +473,7 @@
         kpi(fmtNum(t.suspects_nouveau), 'Suspects nouveau', 'alert') +
         kpi(fmtNum(t.suspects_annules), 'Suspects annulés', 'alert') +
         kpi(fmtNum(t.doublons_iban), '👯 Doublons IBAN', 'alert') +
+        kpi(fmtNum(t.dons_bloques), '⛔ Dons bloqués', 'alert') +
         kpi(fmtPct(t.bs_reel ? Number(t.dons_suspects_valides) / Number(t.bs_reel) : null), '% dons suspects') +
       `</div>`;
   }
@@ -492,6 +497,7 @@
     { k: 'dons_suspects', l: 'Susp. nouv./att.', f: (r) => fmtNum(r.dons_suspects) },
     { k: 'suspects_annules', l: 'Susp. annulés', f: (r) => fmtNum(r.suspects_annules) },
     { k: 'doublons_iban', l: 'Doublons IBAN', f: (r) => fmtNum(r.doublons_iban) },
+    { k: 'dons_bloques', l: 'Bloqués', f: (r) => (Number(r.dons_bloques) ? `<b style="color:var(--red)">${fmtNum(r.dons_bloques)}</b>` : fmtNum(r.dons_bloques)) },
   ];
   let salSort = { k: 'salarie', dir: 1 };
   function renderSalaries(rows) {
@@ -641,6 +647,7 @@
   // Liste des dons (question 405)
   let donsSearch = '';
   let donsBanque = '';
+  let donsBloques = false;
   function renderDons(rows) {
     const s = donsSearch.toLowerCase();
     // Filtre Banque : appliqué dans la page sur la liste déjà chargée (pas de
@@ -654,15 +661,17 @@
     const H = [{ l: 'Saisi le' }, { l: 'Mission' }, { l: 'Asso' }, { l: 'Statut' }, { l: 'RUM' }, { l: 'Montant', num: 1 }, { l: 'Type' },
       { l: 'Recruteur' }, { l: 'Donateur' }, { l: 'Banque' }, { l: 'Âge', num: 1 }, { l: 'Ville (géoloc.)' }, { l: 'Source' }];
     const body = shown.map((r) => `<tr><td>${fmtDateTime(r.created_at)}</td><td>${esc(r.code_mission)}</td><td>${esc(r.asso)}</td>
-      <td>${esc(STATUT_DON_LABELS[r.statut] || r.statut)}</td><td>${esc(r.rum)}</td><td class="num">${fmtEuro(r.montant)}</td>
+      <td>${esc(STATUT_DON_LABELS[r.statut] || r.statut)}${r.bloque ? `<span class="tag-bloque" title="${esc(r.bloque_le ? 'Bloqué le ' + fmtDateTime(r.bloque_le) : 'Bloqué')}">⛔ Bloqué</span>` : ''}</td><td>${esc(r.rum)}</td><td class="num">${fmtEuro(r.montant)}</td>
       <td>${esc(r.type_de_don === 'site_prive' ? 'Site privé' : r.type_de_don === 'rue' ? 'Rue' : (r.type_de_don || '—'))}</td>
       <td>${esc(r.recruteur)}</td><td>${esc(r.donateur)}</td><td title="${esc(r.code_banque ? 'Code banque ' + r.code_banque : '')}">${esc(r.banque || '—')}</td><td class="num">${fmtNum(r.age)}</td><td>${esc(r.geolocalisation_ville)}</td><td>${esc(r.source)}</td></tr>`);
-    pane.innerHTML = label('Liste des dons', 'Tous statuts (ou le statut choisi), du plus récent au plus ancien')
+    pane.innerHTML = label('Liste des dons', donsBloques ? 'Dons bloqués uniquement (tous statuts ou le statut choisi)' : 'Tous statuts (ou le statut choisi), du plus récent au plus ancien')
       + (rows.length >= LIST_LIMIT ? `<div class="warn">Liste limitée aux ${LIST_LIMIT} dons les plus récents : réduisez la période ou filtrez pour tout voir.</div>` : '')
       + card(`<div class="toolbar"><select class="control" id="dBanque" style="width:260px;"><option value="">Toutes les banques</option>${banqueOpts}</select>
         <input class="control" type="search" id="dSearch" placeholder="Rechercher (donateur, recruteur, RUM…)" value="${esc(donsSearch)}">
+        <button class="chip ${donsBloques ? 'active' : ''}" id="dBloques" type="button">⛔ Bloqués uniquement</button>
         <span class="count">${shown.length} don(s)</span></div>` + table(H, body, null, 640));
     pane.querySelector('#dBanque').addEventListener('change', (e) => { donsBanque = e.target.value; renderDons(rows); });
+    pane.querySelector('#dBloques').addEventListener('click', () => { donsBloques = !donsBloques; show('dons'); });
     const search = pane.querySelector('#dSearch');
     search.addEventListener('input', () => { donsSearch = search.value; clearTimeout(search._t); search._t = setTimeout(() => { renderDons(rows); const n = pane.querySelector('#dSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); });
   }

@@ -155,6 +155,7 @@ dons_q AS (
     SELECT df.id, df.statut, df.montant, df.lot_utilisateur_id, df.lot_complet,
       coalesce(dts.nb_dons_total, 0) AS nb_dons_total,
       ${MOTIF} AS motif,
+      df.bloque,
       CASE WHEN don.date_de_naissance IS NOT NULL THEN DATE_PART('year', AGE(df.created_at, don.date_de_naissance)) END AS age_donateur
     FROM dons_f df
     ${qualiteJoins()}
@@ -182,7 +183,9 @@ stats AS (
       COUNT(DISTINCT id) FILTER (WHERE ${SUSPECT} AND statut IN ('nouveau','en_attente')) AS dons_suspects,
       COUNT(DISTINCT id) FILTER (WHERE ${SUSPECT} AND statut = 'nouveau') AS suspects_nouveau,
       COUNT(DISTINCT id) FILTER (WHERE ${SUSPECT} AND statut = 'annule') AS suspects_annules,
-      COUNT(DISTINCT id) FILTER (WHERE motif = '👯 Doublon iban' AND statut IN ('nouveau','en_attente','transmis')) AS doublons_iban
+      COUNT(DISTINCT id) FILTER (WHERE motif = '👯 Doublon iban' AND statut IN ('nouveau','en_attente','transmis')) AS doublons_iban,
+      -- Don bloqué (dons.bloque, posé dans CozApp ; bloque_le = date du blocage), tous statuts.
+      COUNT(DISTINCT id) FILTER (WHERE bloque IS TRUE) AS dons_bloques
     FROM dons_q
     GROUP BY GROUPING SETS ((lot_utilisateur_id), ())
 )
@@ -202,6 +205,7 @@ SELECT
   COALESCE(s.suspects_nouveau, 0) AS suspects_nouveau,
   COALESCE(s.suspects_annules, 0) AS suspects_annules,
   COALESCE(s.doublons_iban, 0) AS doublons_iban,
+  COALESCE(s.dons_bloques, 0) AS dons_bloques,
   COALESCE(s.bs_reel_complet, 0)::numeric / NULLIF(h.heures_rue, 0) AS taux_reel,
   h.heures_rue / NULLIF(h.heures_rem, 0) AS ratio_h,
   COALESCE(s.bs_reel, 0)::numeric / NULLIF(s.bs_rue, 0) AS taux_transfo,
@@ -343,12 +347,14 @@ ORDER BY total DESC;`;
 }
 
 // ---------------------------------------------------------------
-// dons — question 405 "Liste des dons".
+// dons — question 405 "Liste des dons". bloque / bloque_le : don bloqué
+// (dons.bloque). p.bloque = '1' : uniquement les dons bloqués (filtre en
+// base, pour ne pas dépendre de la limite LIST_LIMIT).
 // ---------------------------------------------------------------
 function buildDonsQuery(p) {
   const statuts = p.statut_don ? `('${p.statut_don}')` : "('nouveau','en_attente','transmis','incomplet','annule')";
   return `SELECT d.id AS don_id, d.created_at, l.date AS lot_date, m.code_mission, cl.nom AS asso,
-  d.statut, d.rum, d.montant, d.type_de_don,
+  d.statut, d.rum, d.montant, d.type_de_don, d.bloque, d.bloque_le,
   CASE WHEN d.old_cae_id IS NULL THEN 'CozApp' ELSE 'BO' END AS source,
   INITCAP(LOWER(uip.prenom)) || ' ' || UPPER(uip.nom) AS recruteur,
   INITCAP(LOWER(don.prenom)) || ' ' || UPPER(don.nom) AS donateur,
@@ -364,6 +370,7 @@ LEFT JOIN utilisateur_informations_personnelles uip ON uip.utilisateur_id = l.ut
 LEFT JOIN LATERAL (${codeBanqueLateral('d')}) ib ON true
 WHERE ${scopeClause(p)}
   AND d.statut IN ${statuts}
+  ${p.bloque ? 'AND d.bloque IS TRUE' : ''}
 ORDER BY d.created_at DESC
 LIMIT ${LIST_LIMIT};`;
 }
