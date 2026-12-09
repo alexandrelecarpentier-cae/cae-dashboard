@@ -219,6 +219,8 @@ ORDER BY h.is_total DESC, salarie;`;
 
 // ---------------------------------------------------------------
 // qualite — question 565 "Suivi qualité" : un don par ligne, motif <> Ok.
+// p.bloque : dons bloqués (dons.bloque) uniquement, qu'ils aient une alerte
+// ou non (motif « ✅ Ok » possible).
 // Le filtre "type d'alerte" est appliqué côté page (compteurs par type
 // calculés sur toute la liste).
 // ---------------------------------------------------------------
@@ -267,7 +269,7 @@ q AS (
       concat_ws(' ', don.adresse, don.code_postal, don.ville) AS adresse,
       don.email, don.telephone_mobile, don.telephone_fixe,
       df.montant, df.statut, df.date_transmission, df.created_at, df.rum,
-      df.id AS don_id, df.lot_id,
+      df.id AS don_id, df.lot_id, df.bloque, df.bloque_le,
       INITCAP(LOWER(u_p_actuel.prenom)) || ' ' || UPPER(u_p_actuel.nom) AS recruteur,
       INITCAP(LOWER(u_p_re.prenom)) || ' ' || UPPER(u_p_re.nom) AS re_nom,
       INITCAP(LOWER(u_p_rm.prenom)) || ' ' || UPPER(u_p_rm.nom) AS rm_nom,
@@ -283,7 +285,7 @@ q AS (
 -- DISTINCT ON : un don peut matcher plusieurs "autres recruteurs" (jointure
 -- rc_tiers), on n'en garde qu'une ligne.
 SELECT * FROM (
-  SELECT DISTINCT ON (don_id) * FROM q WHERE motif <> '✅ Ok' ORDER BY don_id
+  SELECT DISTINCT ON (don_id) * FROM q WHERE ${p.bloque ? 'bloque IS TRUE' : "motif <> '✅ Ok'"} ORDER BY don_id
 ) x
 ORDER BY created_at DESC
 LIMIT ${LIST_LIMIT};`;

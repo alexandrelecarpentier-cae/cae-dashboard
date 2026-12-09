@@ -410,7 +410,7 @@
     const section = TAB_SECTION[tab];
     // L'onglet « Salariés actifs » ne dépend d'aucun filtre : clé de cache fixe.
     // Liste des dons : « Bloqués uniquement » filtré en base (&bloque=1).
-    const extra = section === 'dons' && donsBloques ? '&bloque=1' : '';
+    const extra = (section === 'dons' && donsBloques) || (section === 'qualite' && qualiteBloques) ? '&bloque=1' : '';
     const key = section === 'actifs' ? 'actifs' : section + '?' + filterQuery() + extra;
     if (cache[key]) { render(tab, cache[key]); return; }
     const seq = ++reqSeq;
@@ -531,6 +531,7 @@
   // Suivi qualité (question 565)
   let qualiteAlerte = '';
   let qualiteSearch = '';
+  let qualiteBloques = false;
   const openDons = new Set();
   // Fiche d'un don dans le back-office CozApp (même format que les liens
   // /admin/lots/<id> et /admin/salaries/<id> déjà utilisés dans le projet).
@@ -573,19 +574,21 @@
       const isOpen = autres.length && openDons.has(r.don_id);
       const tr = `<tr class="${autres.length ? 'expandable' : ''} ${isOpen ? 'open' : ''}" data-don="${esc(r.don_id)}"><td>${fmtDateTime(r.created_at)}</td><td class="motif ${r.motif === '👯 Doublon iban' ? 'iban' : ''}">${esc(r.motif)}</td>
         <td class="wrap">${detail}</td><td>${esc(r.asso)}</td><td>${esc(r.code_mission)}</td><td>${esc(r.recruteur)}</td><td>${esc(r.re_nom)}</td><td>${esc(r.rm_nom)}</td>
-        <td>${esc(r.donateur)}</td><td class="num">${fmtEuro(r.montant)}</td><td>${esc(STATUT_DON_LABELS[r.statut] || r.statut)}</td>
+        <td>${esc(r.donateur)}</td><td class="num">${fmtEuro(r.montant)}</td><td>${esc(STATUT_DON_LABELS[r.statut] || r.statut)}${r.bloque ? `<span class="tag-bloque" title="${esc(r.bloque_le ? 'Bloqué le ' + fmtDateTime(r.bloque_le) : 'Bloqué')}">⛔ Bloqué</span>` : ''}</td>
         <td>${esc(r.email)}</td><td>${esc(r.telephone_mobile)}</td><td>${esc(r.telephone_fixe)}</td><td class="wrap">${esc(r.adresse)}</td>
         <td class="num">${fmtNum(r.nb_dons_total)}</td><td>${esc(r.rum)}</td><td>${esc(r.source)}</td><td>${cozappLink(r.don_id)}</td></tr>`;
       return isOpen ? tr + sousLigneDoublons(r, autres) : tr;
     });
-    pane.innerHTML = label('Suivi qualité', 'Dons nouveau / en attente / transmis (ou le statut choisi) avec au moins une alerte — la première alerte qui s\'applique est affichée')
+    pane.innerHTML = label('Suivi qualité', qualiteBloques ? 'Dons bloqués uniquement, avec ou sans alerte (statuts nouveau / en attente / transmis ou le statut choisi)' : 'Dons nouveau / en attente / transmis (ou le statut choisi) avec au moins une alerte — la première alerte qui s\'applique est affichée')
       + (rows.length >= LIST_LIMIT ? `<div class="warn">Liste limitée aux ${LIST_LIMIT} dons les plus récents : réduisez la période ou filtrez pour tout voir.</div>` : '')
       + card(`<div class="chips" id="chips">${chips.join('')}</div>
         <div class="toolbar"><input class="control" type="search" id="qSearch" placeholder="Rechercher (donateur, recruteur, banque, RUM…)" value="${esc(qualiteSearch)}">
+        <button class="chip ${qualiteBloques ? 'active' : ''}" id="qBloques" type="button">⛔ Bloqués uniquement</button>
         <span class="count">${shown.length} don(s)</span></div>`
-        + table(H, body, 'Aucun don en alerte pour ces filtres', 640)
+        + table(H, body, qualiteBloques ? 'Aucun don bloqué pour ces filtres' : 'Aucun don en alerte pour ces filtres', 640)
         + `<div class="note-small">👯 Doublon iban : l'IBAN du donateur est aussi celui d'au moins un autre donateur au nom ou prénom différent (lignes bancaires annulées ignorées). Un même donateur qui redonne n'est pas concerné (voir « Donateur multiple »). Doublon iban et Donateur multiple ne portent que sur les dons nouveau / en attente / transmis.</div>`);
     pane.querySelectorAll('#chips .chip').forEach((c) => c.addEventListener('click', () => { qualiteAlerte = c.dataset.m; renderQualite(rows); }));
+    pane.querySelector('#qBloques').addEventListener('click', () => { qualiteBloques = !qualiteBloques; qualiteAlerte = ''; show('qualite'); });
     pane.querySelectorAll('tr.expandable').forEach((tr) => tr.addEventListener('click', (e) => {
       if (e.target.closest('a')) return; // un clic sur un lien CozApp ne replie pas la ligne
       const id = tr.dataset.don;
