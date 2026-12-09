@@ -226,6 +226,8 @@
           <span class="quick-tag" data-key="last7">7 derniers jours</span>
           <span class="quick-tag active" data-key="month_current">Mois en cours</span>
           <span class="quick-tag" data-key="month_previous">Mois précédent</span>
+          <span class="quick-tag" data-key="year_current">Cette année</span>
+          <span class="quick-tag" data-key="year_previous">Année précédente</span>
         </div>
       </div>
       <div class="filter-field sm"><div class="filter-label">Du</div><input class="control" type="date" id="dateFrom"></div>
@@ -307,6 +309,8 @@
     last7: [new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6), today],
     month_current: [new Date(today.getFullYear(), today.getMonth(), 1), new Date(today.getFullYear(), today.getMonth() + 1, 0)],
     month_previous: [new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 0)],
+    year_current: [new Date(today.getFullYear(), 0, 1), new Date(today.getFullYear(), 11, 31)],
+    year_previous: [new Date(today.getFullYear() - 1, 0, 1), new Date(today.getFullYear() - 1, 11, 31)],
   };
   function setRange(key) {
     const r = RANGES[key];
