@@ -30,14 +30,20 @@ where id = '${id_emplacement}';`;
 function buildMissionsQuery(id_emplacement, dateRange) {
   return `with e as (select '${id_emplacement}'::uuid as id),
 lots_e as (
-  select l.id, l.mission_id, l.date, l.utilisateur_id, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
+  select l.id, l.mission_id, l.date, l.utilisateur_id, (l.presence_recruteur is distinct from false) as present, (coalesce(l.heures_remuneration_completes, true) or l.date < CURRENT_DATE) as complet, case when l.presence_recruteur is distinct from false then l.nombre_horaires_rue else 0 end as nombre_horaires_rue, case when l.presence_recruteur is distinct from false then coalesce(l.nombre_horaires_remuneration,0) else 0 end as nombre_horaires_remuneration
   from lots l join e on l.emplacement_id = e.id
   where true ${dateClause(dateRange)}
 ),
 jours_mission as (
   select mission_id, date,
     sum(nombre_horaires_rue) filter (where complet) as heures_rue_jour,
-    count(distinct utilisateur_id) as nb_recruteurs_jour
+    count(distinct utilisateur_id) as nb_recruteurs_jour,
+    -- Détail par jour pour l'affichage des dates (demande 12/2026) :
+    -- nb de lots distincts ce jour, à cet emplacement, pour cette mission,
+    -- en ne comptant que les lots dont presence_recruteur n'est pas false
+    -- (règle validée par Alex) ; « vraie présence » = au moins un tel lot.
+    count(distinct id) filter (where present) as nb_lots_jour,
+    bool_or(present) as presence_jour
   from lots_e
   group by 1,2
 ),
@@ -47,7 +53,9 @@ par_mission as (
     sum(heures_rue_jour) as heures_rue,
     avg(nb_recruteurs_jour) as recruteurs_moyen_jour,
     min(date) as premiere_date, max(date) as derniere_date,
-    string_agg(date::text, ',' order by date) as dates_lots
+    string_agg(date::text, ',' order by date) as dates_lots,
+    -- Même liste, enrichie : "AAAA-MM-JJ|nb_lots|1 ou 0 (vraie présence)".
+    string_agg(date::text || '|' || nb_lots_jour || '|' || case when presence_jour then '1' else '0' end, ',' order by date) as dates_detail
   from jours_mission
   group by 1
 ),
@@ -71,7 +79,7 @@ dons_m as (
   group by 1
 )
 select m.id as mission_id, m.code_mission, m.code_mission_client, m.statut_mission, cl.nom as client_nom,
-  pm.nb_jours, pm.heures_rue, pm.premiere_date, pm.derniere_date, pm.dates_lots,
+  pm.nb_jours, pm.heures_rue, pm.premiere_date, pm.derniere_date, pm.dates_lots, pm.dates_detail,
   pm.recruteurs_moyen_jour,
   coalesce(dm.bs_reel,0) as bs_reel,
   dm.don_moyen,

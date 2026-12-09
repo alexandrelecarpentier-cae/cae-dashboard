@@ -90,6 +90,9 @@
   .dates-chips{display:flex; flex-wrap:wrap; gap:5px; margin-top:6px;}
   .date-chip{font-size:10.5px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; background:var(--surface-2);
     border:1px solid var(--line); border-radius:var(--sharp); padding:3px 7px; color:var(--text); white-space:nowrap;}
+  .date-chip.present{background:#E8F6EE; border-color:#1E9E5A; color:#0B5E33; font-weight:700;}
+  .date-chip.absent{color:var(--muted); text-decoration:line-through; opacity:.75;}
+  .date-chip .nb-lots{font-weight:400; opacity:.8;}
 
   .filters{display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-top:10px;}
   .filter-label{font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; font-weight:700;}
@@ -472,7 +475,13 @@
     el.innerHTML = missions.map((m) => {
       const missionLabel = m.code_mission || m.code_mission_client || 'Mission';
       const sub = [m.client_nom, fmtNum(m.nb_jours) + ' j'].filter(Boolean).join(' · ');
-      const dates = (m.dates_lots || '').split(',').filter(Boolean);
+      // dates_detail : "AAAA-MM-JJ|nb_lots|1/0" (nb_lots et vraie présence ne
+      // regardent que les lots dont presence_recruteur n'est pas false). Repli sur
+      // dates_lots si l'API ne renvoie pas encore le détail.
+      const dates = m.dates_detail
+        ? m.dates_detail.split(',').filter(Boolean).map((x) => { const [d, n, p] = x.split('|'); return { d, n: Number(n), present: p === '1' }; })
+        : (m.dates_lots || '').split(',').filter(Boolean).map((d) => ({ d, n: null, present: true }));
+      const nbPresents = dates.filter((x) => x.present).length;
       const code = m.code_mission || '';
       return `
       <div class="mission-card clickable${code && code === selectedMission ? ' selected' : ''}" data-code="${esc(code)}">
@@ -490,9 +499,9 @@
           <div class="stat"><div class="stat-val">${fmtNum(m.bs_reel)}</div><div class="stat-lbl">BS réel</div></div>
         </div>
         ${dates.length ? `
-        <div class="dates-label">${dates.length} jour${dates.length > 1 ? 's' : ''} de présence</div>
+        <div class="dates-label">${nbPresents} jour${nbPresents > 1 ? 's' : ''} de présence${nbPresents < dates.length ? ` · ${dates.length - nbPresents} sans présence réelle` : ''}</div>
         <div class="dates-chips">
-          ${dates.map((d) => `<span class="date-chip">${esc(fmtDateLong(d))}</span>`).join('')}
+          ${dates.map((x) => `<span class="date-chip ${x.present ? 'present' : 'absent'}" title="${x.present ? 'Présence réelle' : 'Aucune présence réelle (tous les lots notés absents)'}${x.n != null ? ' · ' + x.n + ' lot' + (x.n > 1 ? 's' : '') : ''}">${esc(fmtDateLong(x.d))}${x.n != null ? ` <span class="nb-lots">(${x.n})</span>` : ''}</span>`).join('')}
         </div>` : ''}
       </div>`;
     }).join('');
