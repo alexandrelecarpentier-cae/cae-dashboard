@@ -241,12 +241,13 @@ ORDER BY nb DESC;`;
 
 function buildRdBulletinsParJourQuery(id_mission, id_utilisateur, dateRange) {
   const rdFilter = id_utilisateur ? `AND l.utilisateur_id = '${id_utilisateur}'` : '';
-  // Sans plage de dates : borne à aujourd'hui (comme le reste du dashboard,
-  // qui ne montre jamais de jours futurs).
-  const dateFilter = dateRange
-    ? `AND DATE(d.created_at) BETWEEN '${dateRange.from}' AND '${dateRange.to}'`
-    : `AND DATE(d.created_at) <= CURRENT_DATE`;
-  return `SELECT DATE(d.created_at) AS jour,
+  // Jour = date du lot (date de collecte), comme le tableau d'équipe, le
+  // suivi hebdo et le fil par journée. Avant 12/2026 c'était
+  // DATE(d.created_at) : un don saisi un autre jour que celui de son lot
+  // (ex. rattaché au lot de la veille) faisait diverger le graphique du
+  // reste du dashboard. Jamais de jours futurs (dateFilterClause).
+  const dateFilter = dateFilterClause('l.date', dateRange);
+  return `SELECT l.date AS jour,
   coalesce(uip.prenom || ' ' || uip.nom, u.email) AS rd,
   COUNT(DISTINCT d.id) AS nb
 FROM dons d
