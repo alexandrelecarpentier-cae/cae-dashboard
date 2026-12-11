@@ -124,6 +124,10 @@
   .tab.active{background:var(--red); border-color:var(--red); color:#fff;}
   .tab:disabled{opacity:.45; cursor:not-allowed;}
   body.tab-calendrier .periode-field{display:none;}
+  /* Intégration dans /direction-suivi (onglet « Sites privés », ?embed=1) :
+     seul l'onglet Pilotage est affiché, sans titre de page. */
+  html.embed h1, html.embed #tabs{display:none;}
+  html.embed header{padding-top:10px;}
 
   /* Roadbook */
   .cal-head{display:flex; align-items:center; gap:10px; margin:14px 0 10px;}
@@ -175,6 +179,10 @@
 </style>
 </head>
 <body>
+<script>
+// ?embed=1 : page affichée dans l'onglet « Sites privés » de /direction-suivi.
+if (new URLSearchParams(window.location.search).get('embed') === '1') document.documentElement.classList.add('embed');
+</script>
 <script>
 // Mode staging (demande explicite, 10/2026) : si l'URL de la page contient
 // ?staging=1, tous les appels fetch('/api/...') de la page reçoivent

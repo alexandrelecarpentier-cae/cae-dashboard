@@ -193,6 +193,7 @@
     <button class="tab active" id="tabBtnSuivi" type="button" data-tab="suivi">Suivi</button>
     <button class="tab" id="tabBtnTransmission" type="button" data-tab="transmission">Transmission</button>
     <button class="tab" id="tabBtnSal" type="button" data-tab="salaries">Salariés sous contrat</button>
+    <button class="tab" id="tabBtnSp" type="button" data-tab="siteprive">Sites privés</button>
   </div>
 
   <div class="filters">
@@ -267,6 +268,11 @@
     <div id="sec-facturation" data-section="facturation"></div>
   </div>
 
+  <!-- Onglet « Sites privés » : onglet Pilotage de /site-prive intégré tel quel
+       (/site-prive?embed=1 : mêmes filtres et indicateurs que la page d'origine). -->
+  <div id="tab-siteprive" class="hidden">
+    <iframe id="spFrame" title="Sites privés — Pilotage" style="display:block; width:100%; border:0;"></iframe>
+  </div>
   <div id="tab-salaries" class="hidden">
     <div class="section-label"><span class="diamond"></span>Salariés sous contrat
       <span class="note">Contrat en cours ou à venir (fin non dépassée), hors statut FRGEN — une ligne par salarié (contrat le plus récent)</span>
@@ -319,6 +325,9 @@ var E = {
   tabTrans: document.getElementById('tabBtnTransmission'),
   tabSal: document.getElementById('tabBtnSal'),
   paneSal: document.getElementById('tab-salaries'),
+  tabSp: document.getElementById('tabBtnSp'),
+  paneSp: document.getElementById('tab-siteprive'),
+  spFrame: document.getElementById('spFrame'),
   filtersBox: document.querySelector('.filters'),
   paneSuivi: document.getElementById('tab-suivi'),
   paneTrans: document.getElementById('tab-transmission'),
@@ -419,7 +428,7 @@ function readUrl(){
     S.from = RE_D.test(f || '') ? f : ''; S.to = RE_D.test(t || '') ? t : '';
     if (S.from && S.to && S.from > S.to) S.to = S.from;
   }
-  if (tab === 'transmission' || tab === 'salaries') S.tab = tab;
+  if (tab === 'transmission' || tab === 'salaries' || tab === 'siteprive') S.tab = tab;
 }
 
 /* ───────── API (mémo + cache serveur) ───────── */
@@ -838,15 +847,34 @@ function switchTab(tab){
   E.paneTrans.classList.toggle('hidden', tab !== 'transmission');
   E.tabSal.classList.toggle('active', tab === 'salaries');
   E.paneSal.classList.toggle('hidden', tab !== 'salaries');
+  E.tabSp.classList.toggle('active', tab === 'siteprive');
+  E.paneSp.classList.toggle('hidden', tab !== 'siteprive');
   // Les filtres (regroupement, période) ne concernent que Suivi et Transmission.
-  E.filtersBox.classList.toggle('hidden', tab === 'salaries');
+  E.filtersBox.classList.toggle('hidden', tab === 'salaries' || tab === 'siteprive');
   if (tab === 'salaries') loadSalaries();
+  if (tab === 'siteprive') showSitesPrives();
   syncUrl();
   requestAnimationFrame(checkVisible);
 }
 E.tabSuivi.addEventListener('click', function(){ switchTab('suivi'); });
 E.tabTrans.addEventListener('click', function(){ switchTab('transmission'); });
 E.tabSal.addEventListener('click', function(){ switchTab('salaries'); });
+E.tabSp.addEventListener('click', function(){ switchTab('siteprive'); });
+
+/* Onglet « Sites privés » : iframe chargée au premier affichage, mode staging propagé,
+   hauteur = reste de la fenêtre sous l'en-tête (la page intégrée défile elle-même). */
+function sizeSpFrame(){
+  var top = document.querySelector('header').getBoundingClientRect().bottom;
+  E.spFrame.style.height = Math.max(400, window.innerHeight - Math.max(0, top) - 8) + 'px';
+}
+function showSitesPrives(){
+  if (!E.spFrame.getAttribute('src')) {
+    var staging = new URLSearchParams(location.search).get('staging') === '1';
+    E.spFrame.src = '/site-prive?embed=1' + (staging ? '&staging=1' : '');
+  }
+  requestAnimationFrame(sizeSpFrame);
+}
+window.addEventListener('resize', function(){ if (S.tab === 'siteprive') sizeSpFrame(); });
 
 /* ───────── Onglet "Salariés sous contrat" (+ export CSV) ───────── */
 var salRows = [], salLoaded = false;
