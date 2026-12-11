@@ -64,7 +64,7 @@
   .error-banner.show{display:block;}
   .error-banner b{color:var(--red);}
 
-  main{padding:4px 16px 40px; max-width:1200px; margin:0 auto;}
+  main{padding:4px 16px 40px; max-width:none; margin:0;}
 
   .section-label{display:flex; align-items:center; gap:6px; font-size:10px; text-transform:uppercase;
     letter-spacing:.08em; color:var(--muted); font-weight:700; margin:22px 2px 8px;}
@@ -120,6 +120,7 @@
   .table-head input.control{width:200px;}
   .pn-scroll{max-height:68vh; overflow:auto; border:1px solid var(--line);}
   .pn-scroll table{width:max-content; min-width:100%;}
+  .cmt{max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:help;}
   .limit-note{font-size:11px; color:var(--muted); margin:6px 2px 0;}
   .block{margin-bottom:26px;}
   .hidden{display:none;}
@@ -187,6 +188,7 @@
 // ---------- Réglages à confirmer avec le service RH ----------
 const FICHE_URL = 'https://app.causeaeffet.fr/admin/salaries/'; // fiche salarié dans le back-office CozApp (suivie de l'identifiant utilisateur)
 const LOT_URL = 'https://app.causeaeffet.fr/admin/lots/';
+const MISSION_URL = 'https://app.causeaeffet.fr/admin/missions/';
 const ABSENCE_GROUPES = {};            // regroupement des codes d'absence (à fournir) ex. { '100': 'Maladie' }
 const CDI_REGLES = { tauxAbsenceMax: null }; // seuil d'alerte CDI en % (à fournir) ; null = pas de règle
 
@@ -296,6 +298,7 @@ const FILTRES_NOMS = { date: 'date', code: 'code mission', nom: 'salarié', clie
 const PANELS = {}; const OPT = {}; let PN = 0;
 const cLabel = (col) => {
   if (/^Combiné .*Prenom.*Nom/.test(col)) return 'Salarié';
+  if (/^Combiné Horaires/.test(col)) return 'Horaires';
   const i = col.lastIndexOf('→ '); if (i !== -1) col = col.slice(i + 2);
   return col.replace(/: (Jour|Mois|Minute)$/, '').replace(/_/g, ' ');
 };
@@ -436,7 +439,7 @@ function mountPanel(box, cfg) {
     if (f.includes('nom') && v('nom')) q.push('nom=' + encodeURIComponent(v('nom')));
     if (f.includes('client') && v('client')) q.push('client=' + encodeURIComponent(v('client')));
     if (f.includes('tr') && ST['titres.tr']) q.push('tr=' + encodeURIComponent(ST['titres.tr']));
-    if (cfg.name === 'paie' || cfg.name === 'dpae') q.push('src=rrh'); // paie : données CozLab ; DPAE : valeurs de la carte 384 sans codes Silae (/rrh seulement)
+    if (cfg.name === 'paie' || cfg.name === 'dpae' || cfg.name === 'check') q.push('src=rrh'); // check : id lot/mission pour les liens ; paie : données CozLab ; DPAE : valeurs de la carte 384 sans codes Silae (/rrh seulement)
     return q.join('&');
   }
   function load() {
@@ -448,9 +451,18 @@ function mountPanel(box, cfg) {
     }).catch((e) => { if (seq !== P.seq) return; R('b').innerHTML = `<div class="note wa">Erreur : ${esc(e.message)}</div>`; });
   }
   // colonnes affichées / exportées d'un tableau (cfg.dropCols : colonnes retirées du premier tableau)
-  const colsOf = (i, rows) => { const k = rows.length ? Object.keys(rows[0]) : []; return i === 0 && cfg.dropCols ? k.filter((c) => !cfg.dropCols.includes(c)) : k; };
+  const colsOf = (i, rows) => { const k = rows.length ? Object.keys(rows[0]).filter((c) => c[0] !== '_') : []; /* _lot_id, _mission_id : liens seulement */ return i === 0 && cfg.dropCols ? k.filter((c) => !cfg.dropCols.includes(c)) : k; };
   const shown = (i) => !cfg.showOnly || cfg.showOnly.includes(i);
   const rowsOf = (i) => { const q = (P.search[i] || '').toLowerCase(), rows = P.data.tables[i].rows; return q ? rows.filter((r) => Object.keys(r).some((k) => cFmt(r[k]).toLowerCase().includes(q))) : rows; };
+  // cellule : liens admin (salarié -> lot, code mission -> mission) ; commentaire tronqué, texte entier en infobulle
+  const link = (url, id, txt) => (id ? `<a href="${url}${esc(id)}" target="_blank" rel="noopener">${txt}</a>` : txt);
+  function cell(r, c) {
+    const v = esc(cFmt(r[c]));
+    if (r._lot_id !== undefined && /^Combiné .*Prenom.*Nom/.test(c)) return link(LOT_URL, r._lot_id, v);
+    if (r._mission_id !== undefined && /Code Mission$/.test(c)) return link(MISSION_URL, r._mission_id, v);
+    if (c === 'Commentaire' && v) return `<div class="cmt" title="${v}">${v}</div>`;
+    return v;
+  }
   function paint(i) {
     const t = P.data.tables[i], rows = rowsOf(i), q = P.search[i] || '';
     Q(`[data-c="${i}"]`).textContent = (q ? rows.length + ' / ' : '') + t.rows.length + ' ligne' + (t.rows.length > 1 ? 's' : '');
@@ -459,7 +471,7 @@ function mountPanel(box, cfg) {
     if (!rows.length) { body.innerHTML = '<div class="empty">Aucune ligne ne correspond à la recherche.</div>'; lim.textContent = ''; return; }
     const cols = colsOf(i, t.rows);
     body.innerHTML = '<table><thead><tr>' + cols.map((c) => `<th title="${esc(c)}">${esc(cLabel(c))}</th>`).join('') + '</tr></thead><tbody>'
-      + rows.slice(0, MAX_ROWS).map((r) => '<tr>' + cols.map((c) => `<td${typeof r[c] === 'number' ? ' class="num"' : ''}>${esc(cFmt(r[c]))}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+      + rows.slice(0, MAX_ROWS).map((r) => '<tr>' + cols.map((c) => `<td${typeof r[c] === 'number' ? ' class="num"' : ''}>${cell(r, c)}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
     lim.textContent = rows.length > MAX_ROWS ? `Affichage limité aux ${MAX_ROWS} premières lignes — l’export contient les ${rows.length} lignes.` : '';
   }
   function csv(i) {
@@ -478,11 +490,11 @@ function mountPanel(box, cfg) {
     if (d.note) h += `<div class="section-sub" style="margin-top:6px;">${esc(d.note)}</div>`;
     d.tables.forEach((t, i) => {
       if (!shown(i)) return;
-      const multi = d.tables.length > 1 && i === 0;
+      const multi = (d.tables.length > 1 || cfg.xlsx) && i === 0;
       h += `<div class="block"><div class="table-head"><span class="ttl">${esc(t.title)}</span>`
         + (t.applied && t.applied.length ? `<span class="cnt" style="opacity:.7">filtres : ${esc(t.applied.map((k) => FILTRES_NOMS[k] || k).join(', '))}</span>` : '')
         + `<span class="cnt" data-c="${i}"></span><span class="spacer"></span><input class="control" type="search" placeholder="Rechercher dans le tableau" data-s="${i}">`
-        + (multi ? `<button class="btn" type="button" data-x="1" ${d.tables.some((x) => x.rows.length) ? '' : 'disabled'}>Export Excel (${d.tables.length} onglets)</button>` : `<button class="btn" type="button" data-e="${i}" ${t.rows.length ? '' : 'disabled'}>Export CSV</button>`)
+        + (multi ? `<button class="btn" type="button" data-x="1" ${d.tables.some((x) => x.rows.length) ? '' : 'disabled'}>Export Excel${d.tables.length > 1 ? ` (${d.tables.length} onglets)` : ''}</button>` : `<button class="btn" type="button" data-e="${i}" ${t.rows.length ? '' : 'disabled'}>Export CSV</button>`)
         + `</div><div class="pn-scroll" data-t="${i}"></div><div class="limit-note" data-l="${i}"></div></div>`;
     });
     R('b').innerHTML = h;
@@ -503,7 +515,7 @@ const TABS = [
   ['check', 'Check RH paie', rCard, { name: 'check', api: '/api/rh-suivi', tab: 'check', filters: ['date', 'code', 'client', 'nom'], csvDates: true }],
   ['identite', 'Expiration identité', rCard, { name: 'identite', api: '/api/rh-suivi', tab: 'identite', filters: ['nom'], csvDates: true }],
   ['paie', 'Export de paie', rCard, { name: 'paie', api: '/api/rh-export', tab: 'paie', filters: ['date', 'code', 'nom', 'client'], dropCols: ['FILTRE_MOIS', 'FILTRE_ANNEE', 'Période de paie'], showOnly: [0] }],
-  ['dpae', 'Export DPAE', rCard, { name: 'dpae', api: '/api/rh-export', tab: 'dpae', filters: ['date', 'code', 'nom'] }],
+  ['dpae', 'Export DPAE', rCard, { name: 'dpae', api: '/api/rh-export', tab: 'dpae', filters: ['date', 'code', 'nom'], xlsx: true }], // xlsx : n° de sécu gardé en texte (15 chiffres)
 ];
 const SWILE = { name: 'swile', api: '/api/rh-suivi', tab: 'swile', filters: ['date', 'tr', 'nom'], csvDates: true };
 function rCard() { return '<div id="cardBox"></div>'; }

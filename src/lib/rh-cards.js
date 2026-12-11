@@ -11,6 +11,7 @@ import { EXCLUDED_CLIENT_NAMES } from './excluded-clients.js';
 import { formatSilae, newSilaeContext, silaeNote } from './silae-format.js';
 import { addPrimeByod } from './byod.js';
 import { applyRrhCozlab, applyRrhAbsences, filterRrhClient } from './rrh-cozlab.js';
+import { addRrhCheckIds } from './rrh-check.js';
 
 // Filtres du dashboard 39 : id Metabase + type + forme de la valeur attendue.
 const FILTERS = {
@@ -168,6 +169,8 @@ async function handleRhCards(url, env, group) {
       // /rrh seulement : mêmes missions que la feuille 1, retard 000 => 630, séries « 1-1 », heures maladie alignées (cf. rrh-cozlab.js)
       if (group === 'export' && tabKey === 'paie' && url.searchParams.get('src') === 'rrh') raw[i] = await applyRrhAbsences(env, raw[i], raw[0], url);
     }
+    // /rrh (src=rrh), Check RH paie : id du lot et de la mission pour les liens vers l'admin CozApp (cf. rrh-check.js)
+    if (group === 'suivi' && tabKey === 'check' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await addRrhCheckIds(env, raw[0]);
     // /rh-export-silae : valeurs converties au format Silae (cf. silae-format.js), après tous les filtres.
     // l'onglet Export de paie reprend tel quel le format du dashboard Metabase (pas de conversion Silae)
     // /rrh (src=rrh) : l'onglet DPAE garde les valeurs de la carte 384, sans codes Silae (08/12/2026)
