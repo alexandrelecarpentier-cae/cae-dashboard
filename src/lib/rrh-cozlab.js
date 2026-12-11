@@ -189,13 +189,20 @@ GROUP BY 1, 2, 3`;
 //    la série : dernière absence du salarié avant ce jour dont le code n'est pas 1-1
 //    (recherche jusqu'à 120 jours avant la période, la série peut commencer le mois
 //    précédent). Le libellé suit le code. Aucune absence qualifiée trouvée : 1-1 conservé ;
-//  - « Nombre d'heures arrêt maladie » (feuille 1) = somme des VALEUR des absences
-//    maladie (AB-100, AB-105) de la feuille 2 pour le salarié et la mission (même total
-//    sur les deux onglets ; la carte 290 comptait 7 h par jour).
+//  - colonnes d'absence de la feuille 1 = somme des heures réelles (VALEUR) de la
+//    feuille 2 pour le salarié et la mission (mêmes totaux sur les deux onglets ; la
+//    carte 290 comptait 7 h par jour) : arrêt maladie (AB-100, AB-105), congés payés
+//    (AB-300), repos compensateur (AB-361), repos compensateur pénibilité (AB-360).
 // ---------------------------------------------------------------
 const RE_MAT2 = /^[0-9A-Za-z_-]{1,20}$/;
 const LIB_630 = 'Absence non rémunérée (non autorisée)';
-const MALADIE = new Set(['100', '105']);
+const COLS_ABS = [ // colonne de la feuille 1 <- codes d'absence de la feuille 2
+  ["Nombre d'heures arrêt maladie", ['100', '105']],
+  ['Nombre de Conges payés', ['300']],
+  ['Nombre de Repos compensateur', ['361']],
+  ['Nombre de Repos compensateur Pénibilité', ['360']],
+];
+const COL_OF = new Map(COLS_ABS.flatMap(([col, codes]) => codes.map((c) => [c, col])));
 const pad2 = (n) => String(n).padStart(2, '0');
 // libellé de l'absence : colonne « COMMENTAIRES » via le dashboard, sinon « libelle »
 const setLib = (r, v) => { if ('COMMENTAIRES' in r) r.COMMENTAIRES = v; else r.libelle = v; };
@@ -220,7 +227,7 @@ export async function filterRrhClient(env, rows, client) {
 
 export async function applyRrhAbsences(env, absRows, paieRows, url) {
   if (!Array.isArray(absRows) || !absRows.length) {
-    for (const r of paieRows || []) if ("Nombre d'heures arrêt maladie" in r) r["Nombre d'heures arrêt maladie"] = typeof r["Nombre d'heures arrêt maladie"] === 'number' ? 0 : '0';
+    for (const r of paieRows || []) for (const [col] of COLS_ABS) if (col in r) r[col] = typeof r[col] === 'number' ? 0 : '0';
     return absRows;
   }
   const code = (r) => norm(r.code).replace(/^AB-/, '');
@@ -272,22 +279,25 @@ ORDER BY rh.matricule, a.debut`) : [];
     if (code(r) === '000') { r.code = 'AB-630'; setLib(r, LIB_630); }
   }
 
-  // 4) heures d'arrêt maladie de la feuille 1 = total de la feuille 2
-  const mal = new Map(); // matricule|mission|période -> heures
+  // 4) colonnes d'absence de la feuille 1 = heures réelles de la feuille 2
+  const tot = new Map(); // colonne|matricule|mission|période -> heures
   for (const r of out) {
-    if (!MALADIE.has(code(r))) continue;
+    const col = COL_OF.get(code(r));
+    if (!col) continue;
     const pk = per.mode === 'mois' ? r._jour.slice(0, 7) : 'P';
-    const k = `${norm(r.matricule)}|${r._mission}|${pk}`;
-    mal.set(k, (mal.get(k) || 0) + toNumber(r.VALEUR));
+    const k = `${col}|${norm(r.matricule)}|${r._mission}|${pk}`;
+    tot.set(k, (tot.get(k) || 0) + toNumber(r.VALEUR));
   }
   const vu = new Set();
-  const COLM = "Nombre d'heures arrêt maladie";
   for (const r of paieRows || []) {
-    if (!(COLM in r)) continue;
     const k = `${norm(r.Matricule)}|${norm(r['Codes analytiques'])}|${per.keyOf(r)}`;
-    const v = vu.has(k) ? 0 : round2(mal.get(k) || 0); // une seule fois par salarié / mission / période
+    const first = !vu.has(k); // une seule fois par salarié / mission / période
     vu.add(k);
-    r[COLM] = typeof r[COLM] === 'number' ? v : String(v);
+    for (const [col] of COLS_ABS) {
+      if (!(col in r)) continue;
+      const v = first ? round2(tot.get(`${col}|${k}`) || 0) : 0;
+      r[col] = typeof r[col] === 'number' ? v : String(v);
+    }
   }
   return out.map(({ _mission, _jour, ...r }) => r);
 }
