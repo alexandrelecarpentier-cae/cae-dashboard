@@ -120,7 +120,11 @@
   .table-head input.control{width:200px;}
   .pn-scroll{max-height:68vh; overflow:auto; border:1px solid var(--line);}
   .pn-scroll table{width:max-content; min-width:100%;}
-  .cmt{max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:help;}
+  .cmt-cell{display:flex; align-items:center; gap:6px;}
+  .cmt{max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .cmt-btn{flex:0 0 auto; width:18px; height:18px; border-radius:50%; border:1px solid var(--line); background:var(--surface-2); color:var(--muted); font:700 11px/16px Georgia,serif; cursor:pointer; padding:0;}
+  .cmt-btn:hover{border-color:var(--red); color:var(--red);}
+  #cmtPop{position:fixed; z-index:1000; max-width:420px; max-height:60vh; overflow:auto; background:#fff; border:1px solid var(--line); border-left:3px solid var(--red); box-shadow:0 6px 24px rgba(15,15,17,.18); padding:10px 12px; font-size:12.5px; white-space:pre-wrap; line-height:1.45;}
   .limit-note{font-size:11px; color:var(--muted); margin:6px 2px 0;}
   .block{margin-bottom:26px;}
   .hidden{display:none;}
@@ -460,7 +464,7 @@ function mountPanel(box, cfg) {
     const v = esc(cFmt(r[c]));
     if (r._lot_id !== undefined && /^Combiné .*Prenom.*Nom/.test(c)) return link(LOT_URL, r._lot_id, v);
     if (r._mission_id !== undefined && /Code Mission$/.test(c)) return link(MISSION_URL, r._mission_id, v);
-    if (c === 'Commentaire' && v) return `<div class="cmt" title="${v}">${v}</div>`;
+    if (c === 'Commentaire' && v) return `<div class="cmt-cell"><div class="cmt">${v}</div><button type="button" class="cmt-btn" title="Voir le commentaire entier" data-full="${v}">i</button></div>`;
     return v;
   }
   function paint(i) {
@@ -816,6 +820,20 @@ function loadFilters() {
       .then(() => fetch('/api/rh-values?param=tr')).then((r) => r.json()).then((v) => { OPT.tr = v.values || []; });
   }).catch(() => {});
 })();
+
+// commentaire entier (Check RH paie) : clic sur l'icône « i » -> bulle ; clic ailleurs ou Échap -> fermée
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('.cmt-btn'), old = document.getElementById('cmtPop');
+  if (old && !(e.target.closest && e.target.closest('#cmtPop'))) old.remove();
+  if (!b || (old && old.dataset.for === b.dataset.full)) return;
+  const pop = document.createElement('div'); pop.id = 'cmtPop'; pop.dataset.for = b.dataset.full; pop.textContent = b.dataset.full;
+  document.body.appendChild(pop);
+  const r = b.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';
+  pop.style.top = (r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const p = document.getElementById('cmtPop'); if (p) p.remove(); } });
+document.addEventListener('scroll', () => { const p = document.getElementById('cmtPop'); if (p) p.remove(); }, true);
 </script>
 </body>
 </html>
