@@ -10,7 +10,7 @@ import { runDashcardQuery, fetchDashboardParamValues, requireConfig, jsonRespons
 import { EXCLUDED_CLIENT_NAMES } from './excluded-clients.js';
 import { formatSilae, newSilaeContext, silaeNote } from './silae-format.js';
 import { addPrimeByod } from './byod.js';
-import { applyRrhCozlab, applyRrhAbsenceCodes } from './rrh-cozlab.js';
+import { applyRrhCozlab, applyRrhAbsences, filterRrhClient } from './rrh-cozlab.js';
 
 // Filtres du dashboard 39 : id Metabase + type + forme de la valeur attendue.
 const FILTERS = {
@@ -147,6 +147,8 @@ async function handleRhCards(url, env, group) {
     const first = await Promise.all(calls);
     indep.forEach(([c, i], k) => { results[i] = first[k]; raw[i] = applyPostFilters(dropExcludedClients(first[k]), url, post(c)); });
     // Export de paie : +15 € de prime exceptionnelle si charte BYOD acceptée (cf. byod.js)
+    // /rrh (src=rrh) : filtre client aussi sur la feuille 1 (la carte 290 ne l'a pas), pour que les deux onglets portent sur les mêmes missions
+    if (group === 'export' && tabKey === 'paie' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await filterRrhClient(env, raw[0], readFilterValue(url, 'client').value);
     let byodDebug = null;
     if (group === 'export' && tabKey === 'paie' && raw[0]) { const b = await addPrimeByod(env, raw[0], url, { rrh: url.searchParams.get('src') === 'rrh' }); raw[0] = b.rows; byodDebug = b.dbg; }
     // /rrh seulement (src=rrh) : mutuelle et primes de mission lues dans CozLab (cf. rrh-cozlab.js)
@@ -163,8 +165,8 @@ async function handleRhCards(url, env, group) {
       results[i] = res;
       const ids = new Set(src.map((r) => String(r[c.restrictTo.fromKey] ?? '').trim()));
       raw[i] = applyPostFilters(dropExcludedClients(res), url, post(c)).filter((r) => ids.has(String(r[c.restrictTo.key] ?? '').trim()));
-      // /rrh seulement : retard 000 => 630, séries « 1-1 » => code de l'absence qui ouvre la série (cf. rrh-cozlab.js)
-      if (group === 'export' && tabKey === 'paie' && url.searchParams.get('src') === 'rrh') raw[i] = await applyRrhAbsenceCodes(env, raw[i], raw[0], url);
+      // /rrh seulement : mêmes missions que la feuille 1, retard 000 => 630, séries « 1-1 », heures maladie alignées (cf. rrh-cozlab.js)
+      if (group === 'export' && tabKey === 'paie' && url.searchParams.get('src') === 'rrh') raw[i] = await applyRrhAbsences(env, raw[i], raw[0], url);
     }
     // /rh-export-silae : valeurs converties au format Silae (cf. silae-format.js), après tous les filtres.
     // l'onglet Export de paie reprend tel quel le format du dashboard Metabase (pas de conversion Silae)

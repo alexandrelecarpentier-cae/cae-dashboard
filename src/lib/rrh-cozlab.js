@@ -180,46 +180,114 @@ GROUP BY 1, 2, 3`;
 }
 
 // ---------------------------------------------------------------
-// Feuille « Absences (export paie 2) » sur /rrh uniquement (Alex, 11/12/2026) :
+// Feuille « Absences (export paie 2) » sur /rrh uniquement (Alex, 11/12/2026).
+// Les deux onglets doivent porter sur les mêmes salariés, missions et filtres :
+//  - une absence n'est gardée que si elle est saisie sur une mission présente en
+//    feuille 1 pour ce salarié (même mission, donc mêmes filtres code / client / période) ;
 //  - retard (code 000) => code 630 « Absence non rémunérée (non autorisée) » ;
 //  - « 1-1 » (jour suite absence) => code de qualification de l'absence qui ouvre
 //    la série : dernière absence du salarié avant ce jour dont le code n'est pas 1-1
 //    (recherche jusqu'à 120 jours avant la période, la série peut commencer le mois
-//    précédent). Le libellé suit le code. Aucune absence qualifiée trouvée : 1-1 conservé.
+//    précédent). Le libellé suit le code. Aucune absence qualifiée trouvée : 1-1 conservé ;
+//  - « Nombre d'heures arrêt maladie » (feuille 1) = somme des VALEUR des absences
+//    maladie (AB-100, AB-105) de la feuille 2 pour le salarié et la mission (même total
+//    sur les deux onglets ; la carte 290 comptait 7 h par jour).
 // ---------------------------------------------------------------
 const RE_MAT2 = /^[0-9A-Za-z_-]{1,20}$/;
 const LIB_630 = 'Absence non rémunérée (non autorisée)';
-export async function applyRrhAbsenceCodes(env, absRows, paieRows, url) {
-  if (!Array.isArray(absRows) || !absRows.length) return absRows;
-  const out = absRows.map((r) => ({ ...r }));
+const MALADIE = new Set(['100', '105']);
+const pad2 = (n) => String(n).padStart(2, '0');
+// libellé de l'absence : colonne « COMMENTAIRES » via le dashboard, sinon « libelle »
+const setLib = (r, v) => { if ('COMMENTAIRES' in r) r.COMMENTAIRES = v; else r.libelle = v; };
+// jour AAAA-MM-JJ depuis « 2026-12-01T… » ou « 1/12/2026 » (valeurs du dashboard)
+function toDay(v) {
+  const t = String(v ?? '').trim();
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m ? `${m[3]}-${pad2(m[2])}-${pad2(m[1])}` : '';
+}
+
+// Filtre client sur la feuille 1 (la carte 290 n'a pas ce filtre) : missions du client choisi
+export async function filterRrhClient(env, rows, client) {
+  if (!client || !Array.isArray(rows) || !rows.length) return rows;
+  const codes = [...new Set(rows.map((r) => norm(r['Codes analytiques'])).filter((c) => /^[0-9A-Za-z_-]{1,30}$/.test(c)))];
+  if (!codes.length) return [];
+  const res = await runQueryOnDatabase(env, DATABASE_ID, `SELECT m.code_mission, c.nom FROM missions m JOIN clients c ON c.id = m.client_id WHERE m.code_mission IN (${codes.map((c) => `'${c}'`).join(', ')})`);
+  const ok = new Set(res.filter((x) => norm(x.nom).toLowerCase() === norm(client).toLowerCase()).map((x) => norm(x.code_mission)));
+  return rows.filter((r) => ok.has(norm(r['Codes analytiques'])));
+}
+
+export async function applyRrhAbsences(env, absRows, paieRows, url) {
+  if (!Array.isArray(absRows) || !absRows.length) {
+    for (const r of paieRows || []) if ("Nombre d'heures arrêt maladie" in r) r["Nombre d'heures arrêt maladie"] = typeof r["Nombre d'heures arrêt maladie"] === 'number' ? 0 : '0';
+    return absRows;
+  }
   const code = (r) => norm(r.code).replace(/^AB-/, '');
-  const retard = (r) => { if (code(r) === '000') { r.code = 'AB-630'; r.libelle = LIB_630; } };
-  const mats = [...new Set(out.filter((r) => code(r) === '1-1').map((r) => norm(r.matricule)).filter((m) => RE_MAT2.test(m)))];
-  if (mats.length) {
-    const per = exportPeriods(paieRows || [], url);
-    const from = new Date(`${per.from}T00:00:00Z`); from.setUTCDate(from.getUTCDate() - 120);
-    const sql = `
-SELECT DISTINCT rh.matricule, TO_CHAR(a.debut AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, a.debut, ta.code, ta.libelle
+  const mats = [...new Set(absRows.map((r) => norm(r.matricule)).filter((m) => RE_MAT2.test(m)))];
+  const per = exportPeriods(paieRows || [], url);
+  const from = new Date(`${per.from}T00:00:00Z`); from.setUTCDate(from.getUTCDate() - 120);
+  const hist = mats.length ? await runQueryOnDatabase(env, DATABASE_ID, `
+SELECT DISTINCT rh.matricule, m.code_mission, TO_CHAR(a.debut AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, a.debut, ta.code, ta.libelle
 FROM lots l
 JOIN absences a ON a.id = l.absence_id
 JOIN types_absences ta ON ta.id = a.type_absence_id
+JOIN missions m ON m.id = l.mission_id
 JOIN utilisateur_informations_rh rh ON rh.utilisateur_id = l.utilisateur_id
 WHERE rh.matricule IN (${mats.map((m) => `'${m}'`).join(', ')})
   AND a.debut >= '${from.toISOString().slice(0, 10)}' AND a.debut < '${per.to}'
-ORDER BY rh.matricule, a.debut`;
-    const qualif = new Map(); // matricule|jour -> { code, libelle } pour chaque jour 1-1
-    let mat = null, last = null;
-    for (const x of await runQueryOnDatabase(env, DATABASE_ID, sql)) {
-      if (x.matricule !== mat) { mat = x.matricule; last = null; }
-      if (norm(x.code) === '1-1') { if (last) qualif.set(`${norm(mat)}|${x.jour}`, last); }
-      else last = { code: norm(x.code), libelle: x.libelle };
-    }
-    for (const r of out) {
-      if (code(r) !== '1-1') continue;
-      const q = qualif.get(`${norm(r.matricule)}|${String(r.debut ?? '').slice(0, 10)}`);
-      if (q) { r.code = `AB-${q.code}`; r.libelle = q.libelle; }
-    }
+ORDER BY rh.matricule, a.debut`) : [];
+
+  // 1) missions de chaque absence (salarié | jour | code d'origine) ; on ne garde que les missions de la feuille 1
+  const paires = new Set((paieRows || []).map((r) => `${norm(r.Matricule)}|${norm(r['Codes analytiques'])}`));
+  const missionsOf = new Map();
+  for (const x of hist) {
+    const k = `${norm(x.matricule)}|${x.jour}|${norm(x.code)}`;
+    if (!missionsOf.has(k)) missionsOf.set(k, []);
+    missionsOf.get(k).push(norm(x.code_mission));
   }
-  for (const r of out) retard(r); // après le 1-1 : une série ouverte par un retard devient 630
-  return out;
+  const out = [];
+  for (const r0 of absRows) {
+    const mat = norm(r0.matricule), jour = toDay(r0.debut);
+    const ms = missionsOf.get(`${mat}|${jour}|${code(r0)}`) || [];
+    const mission = ms.find((c) => paires.has(`${mat}|${c}`));
+    if (!mission) continue; // absence saisie sur une autre mission (ou introuvable) : hors export
+    out.push({ ...r0, _mission: mission, _jour: jour });
+  }
+
+  // 2) séries 1-1 : code de l'absence qui ouvre la série
+  const qualif = new Map(); // matricule|jour -> { code, libelle }
+  let mat = null, last = null;
+  for (const x of hist) {
+    if (x.matricule !== mat) { mat = x.matricule; last = null; }
+    if (norm(x.code) === '1-1') { if (last) qualif.set(`${norm(mat)}|${x.jour}`, last); }
+    else last = { code: norm(x.code), libelle: x.libelle };
+  }
+  for (const r of out) {
+    if (code(r) === '1-1') {
+      const q = qualif.get(`${norm(r.matricule)}|${r._jour}`);
+      if (q) { r.code = `AB-${q.code}`; setLib(r, q.libelle); }
+    }
+    // 3) retard => 630 (après le 1-1 : une série ouverte par un retard devient 630)
+    if (code(r) === '000') { r.code = 'AB-630'; setLib(r, LIB_630); }
+  }
+
+  // 4) heures d'arrêt maladie de la feuille 1 = total de la feuille 2
+  const mal = new Map(); // matricule|mission|période -> heures
+  for (const r of out) {
+    if (!MALADIE.has(code(r))) continue;
+    const pk = per.mode === 'mois' ? r._jour.slice(0, 7) : 'P';
+    const k = `${norm(r.matricule)}|${r._mission}|${pk}`;
+    mal.set(k, (mal.get(k) || 0) + toNumber(r.VALEUR));
+  }
+  const vu = new Set();
+  const COLM = "Nombre d'heures arrêt maladie";
+  for (const r of paieRows || []) {
+    if (!(COLM in r)) continue;
+    const k = `${norm(r.Matricule)}|${norm(r['Codes analytiques'])}|${per.keyOf(r)}`;
+    const v = vu.has(k) ? 0 : round2(mal.get(k) || 0); // une seule fois par salarié / mission / période
+    vu.add(k);
+    r[COLM] = typeof r[COLM] === 'number' ? v : String(v);
+  }
+  return out.map(({ _mission, _jour, ...r }) => r);
 }

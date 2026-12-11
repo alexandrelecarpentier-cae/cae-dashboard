@@ -502,7 +502,7 @@ const TABS = [
   ['fpe', 'FPE & ruptures', rFpe], ['acomptes', 'Acomptes & saisies', rAcomptes], ['titres', 'Titres-restaurant', rTitres], ['visites', 'Visites médicales', rVisites],
   ['check', 'Check RH paie', rCard, { name: 'check', api: '/api/rh-suivi', tab: 'check', filters: ['date', 'code', 'client', 'nom'], csvDates: true }],
   ['identite', 'Expiration identité', rCard, { name: 'identite', api: '/api/rh-suivi', tab: 'identite', filters: ['nom'], csvDates: true }],
-  ['paie', 'Export de paie', rCard, { name: 'paie', api: '/api/rh-export', tab: 'paie', filters: ['date', 'code', 'nom', 'client'], dropCols: ['FILTRE_MOIS', 'FILTRE_ANNEE', 'Période de paie'], showOnly: [0], partial: { client: 'feuille 2 de l’export Excel seulement' } }],
+  ['paie', 'Export de paie', rCard, { name: 'paie', api: '/api/rh-export', tab: 'paie', filters: ['date', 'code', 'nom', 'client'], dropCols: ['FILTRE_MOIS', 'FILTRE_ANNEE', 'Période de paie'], showOnly: [0] }],
   ['dpae', 'Export DPAE', rCard, { name: 'dpae', api: '/api/rh-export', tab: 'dpae', filters: ['date', 'code', 'nom'] }],
 ];
 const SWILE = { name: 'swile', api: '/api/rh-suivi', tab: 'swile', filters: ['date', 'tr', 'nom'], csvDates: true };
