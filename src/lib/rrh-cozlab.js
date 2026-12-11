@@ -184,11 +184,14 @@ GROUP BY 1, 2, 3`;
 // Les deux onglets doivent porter sur les mêmes salariés, missions et filtres :
 //  - une absence n'est gardée que si elle est saisie sur une mission présente en
 //    feuille 1 pour ce salarié (même mission, donc mêmes filtres code / client / période) ;
+//  - VALEUR toujours positive (retards négatifs dans la carte 540 : valeur absolue) ;
 //  - retard (code 000) => code 630 « Absence non rémunérée (non autorisée) » ;
 //  - « 1-1 » (jour suite absence) => code de qualification de l'absence qui ouvre
 //    la série : dernière absence du salarié avant ce jour dont le code n'est pas 1-1
 //    (recherche jusqu'à 120 jours avant la période, la série peut commencer le mois
-//    précédent). Le libellé suit le code. Aucune absence qualifiée trouvée : 1-1 conservé ;
+//    précédent). Le libellé suit le code. Aucune absence qualifiée trouvée : 1-1 conservé.
+//    Le code 0000000 (jour d'arrêt maladie) suit la même transformation ;
+//  - la répartition dans les colonnes d'absence de la feuille 1 se fait après ces transformations ;
 //  - colonnes d'absence de la feuille 1 = somme des heures réelles (VALEUR) de la
 //    feuille 2 pour le salarié et la mission (mêmes totaux sur les deux onglets ; la
 //    carte 290 comptait 7 h par jour) : arrêt maladie (AB-100, AB-105), congés payés
@@ -196,6 +199,9 @@ GROUP BY 1, 2, 3`;
 // ---------------------------------------------------------------
 const RE_MAT2 = /^[0-9A-Za-z_-]{1,20}$/;
 const LIB_630 = 'Absence non rémunérée (non autorisée)';
+// codes « suite d'absence » remplacés par le code qui ouvre la série : 1-1 (jour suite absence)
+// et 0000000 (jour d'arrêt maladie), même transformation (Alex, 11/12/2026)
+const SUITE = new Set(['1-1', '0000000']);
 const COLS_ABS = [ // colonne de la feuille 1 <- codes d'absence de la feuille 2
   ["Nombre d'heures arrêt maladie", ['100', '105']],
   ['Nombre de Conges payés', ['300']],
@@ -259,7 +265,9 @@ ORDER BY rh.matricule, a.debut`) : [];
     const ms = missionsOf.get(`${mat}|${jour}|${code(r0)}`) || [];
     const mission = ms.find((c) => paires.has(`${mat}|${c}`));
     if (!mission) continue; // absence saisie sur une autre mission (ou introuvable) : hors export
-    out.push({ ...r0, _mission: mission, _jour: jour });
+    // durées toujours positives (les retards arrivent en négatif de la carte 540) : les totaux n'additionnent que du positif
+    const val = Math.abs(toNumber(r0.VALEUR));
+    out.push({ ...r0, VALEUR: typeof r0.VALEUR === 'number' ? val : String(round2(val)), _mission: mission, _jour: jour });
   }
 
   // 2) séries 1-1 : code de l'absence qui ouvre la série
@@ -267,11 +275,11 @@ ORDER BY rh.matricule, a.debut`) : [];
   let mat = null, last = null;
   for (const x of hist) {
     if (x.matricule !== mat) { mat = x.matricule; last = null; }
-    if (norm(x.code) === '1-1') { if (last) qualif.set(`${norm(mat)}|${x.jour}`, last); }
+    if (SUITE.has(norm(x.code))) { if (last) qualif.set(`${norm(mat)}|${x.jour}`, last); }
     else last = { code: norm(x.code), libelle: x.libelle };
   }
   for (const r of out) {
-    if (code(r) === '1-1') {
+    if (SUITE.has(code(r))) {
       const q = qualif.get(`${norm(r.matricule)}|${r._jour}`);
       if (q) { r.code = `AB-${q.code}`; setLib(r, q.libelle); }
     }
