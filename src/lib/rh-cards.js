@@ -148,7 +148,7 @@ async function handleRhCards(url, env, group) {
     indep.forEach(([c, i], k) => { results[i] = first[k]; raw[i] = applyPostFilters(dropExcludedClients(first[k]), url, post(c)); });
     // Export de paie : +15 € de prime exceptionnelle si charte BYOD acceptée (cf. byod.js)
     let byodDebug = null;
-    if (group === 'export' && tabKey === 'paie' && raw[0]) { const b = await addPrimeByod(env, raw[0], url); raw[0] = b.rows; byodDebug = b.dbg; }
+    if (group === 'export' && tabKey === 'paie' && raw[0]) { const b = await addPrimeByod(env, raw[0], url, { rrh: url.searchParams.get('src') === 'rrh' }); raw[0] = b.rows; byodDebug = b.dbg; }
     // /rrh seulement (src=rrh) : mutuelle et primes de mission lues dans CozLab (cf. rrh-cozlab.js)
     if (group === 'export' && tabKey === 'paie' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await applyRrhCozlab(env, raw[0], url);
     for (let i = 0; i < tab.cards.length; i++) {

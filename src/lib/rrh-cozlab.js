@@ -5,10 +5,10 @@
 //
 // Rapprochement : employees.cozapp_uid = utilisateur_id et missions.cozapp_uid =
 // missions.id (Production) ; la ligne d'export est retrouvée par matricule + code mission.
-// 1) « Mutuelle CDI » = OUI si le contrat de la mission est un CDI, NON si CDD
-//    (nature du dernier avenant, sinon du contrat ; même contrat que la carte 290).
-//    Nature inconnue : valeur de la carte 290 conservée. (Alex, 11/12/2026)
-//    « Versement santé CDD » = NON pour tous (CDI comme CDD).
+// 1) « Mutuelle CDI » = employees.has_mutuelle (CozLab) quand la valeur est saisie ;
+//    sinon OUI si le contrat de la mission est un CDI, NON si CDD (nature du dernier
+//    avenant, sinon du contrat). Nature inconnue : valeur de la carte 290. (Alex, 11/12/2026)
+//    « Versement santé CDD » = NON pour tous (aucun champ CozLab à ce jour).
 // 2) Primes de mission_bonuses (une ligne par salarié et par mission).
 //    Pas de ligne = aucune prime CozLab.
 //    - Prime RE += leader_bonus : versée UNE fois, sur le dernier mois travaillé
@@ -37,6 +37,7 @@ const setNum = (r, col, add) => {
   r[col] = typeof r[col] === 'number' || r[col] == null ? v : String(v);
 };
 
+const SQL_MUTUELLE = 'SELECT cozapp_uid AS uid, has_mutuelle FROM employees WHERE cozapp_uid IS NOT NULL AND has_mutuelle IS NOT NULL';
 const SQL_BONUSES = `
 SELECT e.cozapp_uid AS uid, m.cozapp_uid AS mission_uid, b.travel_allowance, b.referent, b.referent_bonus, b.leader_bonus
 FROM mission_bonuses b
@@ -82,9 +83,16 @@ FROM c JOIN missions m ON m.id = c.mission_id LEFT JOIN av ON av.contrat_id = c.
       if (mat) nat.set(`${mat}|${norm(x.code_mission)}`, norm(x.nature));
     }
   }
+  const mut = new Map(); // matricule -> has_mutuelle saisi dans CozLab (prioritaire)
+  for (const e of await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_MUTUELLE)) {
+    const mat = uidToMat.get(lc(e.uid));
+    if (mat) mut.set(mat, e.has_mutuelle);
+  }
   for (const r of out) {
     const n = nat.get(`${norm(r.Matricule)}|${norm(r['Codes analytiques'])}`);
-    if (n === 'CDI') r['Mutuelle CDI'] = 'OUI';
+    const m = mut.get(norm(r.Matricule));
+    if (m != null) r['Mutuelle CDI'] = m ? 'OUI' : 'NON';
+    else if (n === 'CDI') r['Mutuelle CDI'] = 'OUI';
     else if (n === 'CDD') r['Mutuelle CDI'] = 'NON';
     if ('Versement santé CDD' in r) r['Versement santé CDD'] = 'NON';
     if (norm(r['Motif de fin de contrat']) === 'STC') r['Motif de fin de contrat'] = 'fin de contrat';

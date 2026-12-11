@@ -9,11 +9,14 @@
 //     (TAUX_JOUR), sans plafond mensuel, arrondi à 2 décimales par ligne ;
 //   - calculé ligne par ligne : chaque mission reçoit sa part selon ses
 //     propres jours (mission 1 => jours 1, mission 2 => jours 2).
-//   - périodes (Alex, 11/12/2026) : la prime court à partir d'une charte
+//   - /rrh (src=rrh) — périodes (Alex, 11/12/2026) : la prime court à partir d'une charte
 //     acceptée et s'arrête au jour d'une charte refusée (le jour du refus n'est
 //     plus payé) ; une nouvelle charte acceptée la relance. Les jours travaillés
 //     avant le refus restent payés. Chartes non signées (choix vide) ignorées ;
 //     aucune charte = pas de prime ;
+//   - /rh-export-silae garde l'ancienne règle : début = première charte acceptée
+//     après le dernier refus ou charte non signée ; si la plus récente n'est pas
+//     acceptée, pas de prime ;
 //   - réglage employees.byod_preference (CozLab) prioritaire : « toujours »
 //     = prime sur tous les jours travaillés, « jamais » = aucune prime.
 // Le choix accepte / refuse n'existe que dans la base « CozLab Production »
@@ -34,7 +37,6 @@ SELECT e.cozapp_uid AS uid, b.choice, b.signed_at
 FROM byod_charters b
 JOIN employees e ON e.id = b.employee_id
 WHERE e.cozapp_uid IS NOT NULL AND b.signed_at IS NOT NULL
-  AND b.choice IN ('accepte', 'refuse')
 ORDER BY e.cozapp_uid, b.signed_at`;
 
 const SQL_PREF = `SELECT cozapp_uid AS uid, byod_preference FROM employees WHERE cozapp_uid IS NOT NULL AND byod_preference IN ('toujours', 'jamais')`;
@@ -111,7 +113,7 @@ function parisDay(ts) {
   return new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts));
 }
 
-export async function addPrimeByod(env, rows, url) {
+export async function addPrimeByod(env, rows, url, { rrh = false } = {}) {
   const dbg = {};
   if (!Array.isArray(rows) || !rows.length) return { rows, count: 0, dbg };
 
@@ -121,10 +123,17 @@ export async function addPrimeByod(env, rows, url) {
   dbg.uids = uidToMat.size; dbg.chartes = charters.length; dbg.charte_ex = charters[0];
   const sig = new Map(); // uid -> périodes [[début, fin exclue | null], ...] (AAAA-MM-JJ)
   // charte acceptée = ouvre une période (si aucune n'est ouverte) ; charte refusée = la ferme ce jour-là
-  for (const c of charters) { // triées par uid puis signed_at ; seulement accepte / refuse
+  for (const c of charters) { // triées par uid puis signed_at
     const k = String(c.uid).trim().toLowerCase();
     if (!uidToMat.has(k)) continue;
-    const d = parisDay(c.signed_at), per = sig.get(k) || [];
+    const d = parisDay(c.signed_at);
+    if (!rrh) { // ancienne règle (/rh-export-silae) : une seule période ouverte, remise à zéro par tout choix non accepté
+      if (c.choice !== 'accepte') sig.delete(k);
+      else if (!sig.has(k)) sig.set(k, [[d, null]]);
+      continue;
+    }
+    if (c.choice !== 'accepte' && c.choice !== 'refuse') continue; // charte non signée : ignorée
+    const per = sig.get(k) || [];
     const open = per.length && per[per.length - 1][1] == null;
     if (c.choice === 'accepte' && !open) per.push([d, null]);
     else if (c.choice === 'refuse' && open) per[per.length - 1][1] = d;
