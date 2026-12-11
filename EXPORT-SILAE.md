@@ -227,9 +227,11 @@ Les codes marqués **À RENSEIGNER** dépendent du paramétrage du dossier de pa
 ## Compléments CozLab sur /rrh (12/2026)
 
 Rapprochement CozLab ↔ Production par uid CozApp (employees.cozapp_uid = utilisateur_id, missions.cozapp_uid = missions.id). Uniquement sur l'onglet Export de paie de /rrh (`/api/rh-export?tab=paie&src=rrh`, cf. `src/lib/rrh-cozlab.js`). Ils sont lus dans la base « CozLab Production » (Metabase db 15), avec un rapprochement par matricule et par code mission :
-- **Mutuelle CDI** = `employees.has_mutuelle`.
-- **Prime RE** + `mission_bonuses.leader_bonus`, et **Prime Exceptionnelle** + `exceptional_bonus` : versées une seule fois, sur le dernier mois travaillé de la mission.
+- **Mutuelle CDI** = OUI si le contrat de la mission est un CDI, NON si CDD (base Production). **Versement santé CDD** = NON pour tous.
+- **Prime RE** + `mission_bonuses.leader_bonus` : versée une seule fois, sur le dernier mois travaillé de la mission. (`exceptional_bonus` n'est plus lu depuis le 11/12/2026.)
 - **Prime référent** (`referent` et `referent_bonus`) : 1 € par heure rémunérée dans le mois, ajouté à Prime Exceptionnelle.
-- **Indemnités grand déplacement** : 14 € × jours travaillés sur la mission si `travel_allowance` est à oui. Le champ « hébergé » du contrat est ignoré. Sans ligne `mission_bonuses`, elles valent 0.
-- **Prime BYOD** (sur /rrh et /rh-export-silae, `src/lib/byod.js`) : 15 €/21 par jour travaillé depuis la signature de la charte acceptée. Le réglage `employees.byod_preference` est prioritaire : « toujours » ou « jamais ».
+- **Indemnités grand déplacement** : 14 € × jours complets travaillés (absence du jour ≤ 1 h) sur la mission si `travel_allowance` est à oui. Le champ « hébergé » du contrat est ignoré. Sans ligne `mission_bonuses`, elles valent 0.
+- **Prime BYOD** (sur /rrh et /rh-export-silae, `src/lib/byod.js`) : 15 €/21 par jour travaillé (recruteur présent, heures rémunérées > 0) pendant les périodes couvertes par une charte acceptée : la prime démarre au jour de signature d'une charte acceptée et s'arrête au jour d'une charte refusée (une nouvelle charte acceptée la relance). Chartes non signées (choix vide) ignorées, aucune charte = pas de prime. Le réglage `employees.byod_preference` est prioritaire : « toujours » ou « jamais ».
+- **Motif de fin de contrat** : « STC » affiché « fin de contrat ».
+- **Feuille Absences** : retard AB-000 => AB-630 ; AB-1-1 => code de l'absence qui ouvre la série.
 - Le dashboard Metabase ne renvoie pas les colonnes FILTRE_MOIS / FILTRE_ANNEE (elles sont masquées). Les calculs CozLab se font alors sur la période du filtre « date », une fois par salarié et par mission. Pour un export mensuel, ça revient au même. Si la période couvre plusieurs mois, le total s'affiche sur la première ligne salarié / mission.

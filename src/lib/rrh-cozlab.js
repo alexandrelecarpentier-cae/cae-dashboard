@@ -5,18 +5,22 @@
 //
 // Rapprochement : employees.cozapp_uid = utilisateur_id et missions.cozapp_uid =
 // missions.id (Production) ; la ligne d'export est retrouvée par matricule + code mission.
-// 1) « Mutuelle CDI » = employees.has_mutuelle (OUI / NON).
-//    Salarié absent de employees : valeur de la carte 290 conservée.
+// 1) « Mutuelle CDI » = OUI si le contrat de la mission est un CDI, NON si CDD
+//    (nature du dernier avenant, sinon du contrat ; même contrat que la carte 290).
+//    Nature inconnue : valeur de la carte 290 conservée. (Alex, 11/12/2026)
+//    « Versement santé CDD » = NON pour tous (CDI comme CDD).
 // 2) Primes de mission_bonuses (une ligne par salarié et par mission).
 //    Pas de ligne = aucune prime CozLab.
-//    - Prime RE += leader_bonus, Prime Exceptionnelle += exceptional_bonus :
-//      versées UNE fois, sur le dernier mois travaillé de la mission (dernier
-//      jour avec recruteur présent et heures rémunérées > 0, toutes dates).
+//    - Prime RE += leader_bonus : versée UNE fois, sur le dernier mois travaillé
+//      de la mission (dernier jour avec recruteur présent et heures rémunérées > 0,
+//      toutes dates). exceptional_bonus n'est plus lu (champ supprimé de CozLab, 11/12/2026).
 //    - Prime référent (referent ET referent_bonus) : 1 € par heure rémunérée
 //      sur la mission dans le mois, ajouté à Prime Exceptionnelle.
-//    - Indemnités grand déplacement = 14 € × jours travaillés sur la mission si
-//      travel_allowance = oui (CozLab seule source, « hébergé » du contrat ignoré) ;
-//      sinon 0.
+//    - Indemnités grand déplacement = 14 € × jours complets travaillés sur la mission
+//      si travel_allowance = oui (CozLab seule source, « hébergé » du contrat ignoré) ;
+//      sinon 0. Jour complet = recruteur présent, heures rémunérées > 0 et absence
+//      saisie sur le jour d'au plus 1 h (au-delà : pas d'indemnité ce jour-là).
+// 4) « Motif de fin de contrat » : STC est remplacé par « fin de contrat » (11/12/2026).
 //    Tout s'ajoute aux valeurs existantes (éléments de paie, prime BYOD).
 // 3) « Observations sur la fin de contrat » = mission_employee_notes.contract_end_notes
 //    et « Commentaires éventuels » = mission_employee_notes.comments (une ligne par
@@ -33,9 +37,8 @@ const setNum = (r, col, add) => {
   r[col] = typeof r[col] === 'number' || r[col] == null ? v : String(v);
 };
 
-const SQL_MUTUELLE = 'SELECT cozapp_uid AS uid, has_mutuelle FROM employees WHERE cozapp_uid IS NOT NULL AND has_mutuelle IS NOT NULL';
 const SQL_BONUSES = `
-SELECT e.cozapp_uid AS uid, m.cozapp_uid AS mission_uid, b.travel_allowance, b.referent, b.referent_bonus, b.leader_bonus, b.exceptional_bonus
+SELECT e.cozapp_uid AS uid, m.cozapp_uid AS mission_uid, b.travel_allowance, b.referent, b.referent_bonus, b.leader_bonus
 FROM mission_bonuses b
 JOIN employees e ON e.id = b.employee_id
 JOIN missions m ON m.id = b.mission_id
@@ -57,13 +60,35 @@ export async function applyRrhCozlab(env, rows, url) {
   const grp = per.mode === 'mois' ? "TO_CHAR(date, 'YYYY-MM')" : "'P'";
   const lc = (v) => String(v ?? '').trim().toLowerCase();
 
-  // 1) Mutuelle
-  const mut = new Map();
-  for (const e of await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_MUTUELLE)) {
-    const mat = uidToMat.get(lc(e.uid));
-    if (mat) mut.set(mat, e.has_mutuelle);
+  // 1) Mutuelle CDI selon la nature du contrat (CDI = OUI, CDD = NON) ; versement santé CDD = NON
+  const nat = new Map(); // matricule|code -> CDI / CDD
+  const uids = [...uidToMat.keys()].filter((u) => RE_UUID.test(u));
+  for (let i = 0; i < uids.length; i += 400) {
+    const list = uids.slice(i, i + 400).map((u) => `'${u}'`).join(', ');
+    const sql = `
+WITH c AS (
+  SELECT DISTINCT ON (utilisateur_id, mission_id) id, utilisateur_id, mission_id, nature_contrat
+  FROM contrats WHERE utilisateur_id IN (${list})
+  ORDER BY utilisateur_id, mission_id, CASE WHEN oneflow_status = 'signe' THEN 0 ELSE 1 END, updated_at DESC
+), av AS (
+  SELECT DISTINCT ON (contrat_id) contrat_id, nature_contrat
+  FROM avenants WHERE oneflow_status IN ('signe', 'skip', 'publie') AND contrat_id IN (SELECT id FROM c)
+  ORDER BY contrat_id, date_debut DESC
+)
+SELECT c.utilisateur_id AS uid, m.code_mission, UPPER(COALESCE(av.nature_contrat, c.nature_contrat)) AS nature
+FROM c JOIN missions m ON m.id = c.mission_id LEFT JOIN av ON av.contrat_id = c.id`;
+    for (const x of await runQueryOnDatabase(env, DATABASE_ID, sql)) {
+      const mat = uidToMat.get(lc(x.uid));
+      if (mat) nat.set(`${mat}|${norm(x.code_mission)}`, norm(x.nature));
+    }
   }
-  for (const r of out) { const v = mut.get(norm(r.Matricule)); if (v != null) r['Mutuelle CDI'] = v ? 'OUI' : 'NON'; }
+  for (const r of out) {
+    const n = nat.get(`${norm(r.Matricule)}|${norm(r['Codes analytiques'])}`);
+    if (n === 'CDI') r['Mutuelle CDI'] = 'OUI';
+    else if (n === 'CDD') r['Mutuelle CDI'] = 'NON';
+    if ('Versement santé CDD' in r) r['Versement santé CDD'] = 'NON';
+    if (norm(r['Motif de fin de contrat']) === 'STC') r['Motif de fin de contrat'] = 'fin de contrat';
+  }
 
   // 2) Primes de mission : lignes CozLab des salariés de l'export
   const lignes = [];
@@ -83,12 +108,14 @@ export async function applyRrhCozlab(env, rows, url) {
     const sql = `
 WITH cible(uid, mid) AS (VALUES ${values}),
 t AS (
-  SELECT l.utilisateur_id AS uid, l.mission_id AS mid, l.date, COALESCE(l.nombre_horaires_remuneration, 0) AS h
+  SELECT l.utilisateur_id AS uid, l.mission_id AS mid, l.date, COALESCE(l.nombre_horaires_remuneration, 0) AS h,
+    COALESCE(ABS(a.duree_en_minutes), 0) <= 60 AS complet
   FROM lots l
   JOIN cible c ON c.uid = l.utilisateur_id AND c.mid = l.mission_id
+  LEFT JOIN absences a ON a.id = l.absence_id
   WHERE l.presence_recruteur = true AND l.nombre_horaires_remuneration > 0
 )
-SELECT uid, mid, ${grp} AS ym, SUM(h) AS heures, COUNT(DISTINCT date) AS jours,
+SELECT uid, mid, ${grp} AS ym, SUM(h) AS heures, COUNT(DISTINCT date) FILTER (WHERE complet) AS jours_complets,
   (SELECT TO_CHAR(MAX(t2.date), 'YYYY-MM-DD') FROM t t2 WHERE t2.uid = t.uid AND t2.mid = t.mid) AS dernier_jour
 FROM t
 WHERE date >= '${per.from}' AND date < '${per.to}'
@@ -130,8 +157,8 @@ GROUP BY 1, 2, 3`;
     const s = pk && stats.get(`${k}|${pk}`);
     if (!s || vu.has(`${k}|${pk}`)) continue; // heures : une seule fois par salarié / mission / période
     vu.add(`${k}|${pk}`);
-    // grand déplacement : 14 € par jour travaillé sur la mission dès que travel_allowance = oui (CozLab seule source)
-    if (b.travel_allowance) { const gd = 14 * (Number(s.jours) || 0); r['Indemnités grand déplacement'] = typeof r['Indemnités grand déplacement'] === 'number' ? gd : String(gd); }
+    // grand déplacement : 14 € par jour complet travaillé (absence <= 1 h) dès que travel_allowance = oui (CozLab seule source)
+    if (b.travel_allowance) { const gd = 14 * (Number(s.jours_complets) || 0); r['Indemnités grand déplacement'] = typeof r['Indemnités grand déplacement'] === 'number' ? gd : String(gd); }
     if (b.referent && b.referent_bonus) setNum(r, 'Prime Exceptionnelle', Number(s.heures) || 0);
     // dernier mois travaillé : la période (mois de la ligne, ou période du filtre) contient le dernier jour travaillé
     const dj = String(s.dernier_jour || '');
@@ -139,8 +166,52 @@ GROUP BY 1, 2, 3`;
     if (dansPeriode && !verse.has(k)) {
       verse.add(k);
       if (b.leader_bonus != null) setNum(r, 'Prime RE', toNumber(b.leader_bonus));
-      if (b.exceptional_bonus != null) setNum(r, 'Prime Exceptionnelle', toNumber(b.exceptional_bonus));
     }
   }
+  return out;
+}
+
+// ---------------------------------------------------------------
+// Feuille « Absences (export paie 2) » sur /rrh uniquement (Alex, 11/12/2026) :
+//  - retard (code 000) => code 630 « Absence non rémunérée (non autorisée) » ;
+//  - « 1-1 » (jour suite absence) => code de qualification de l'absence qui ouvre
+//    la série : dernière absence du salarié avant ce jour dont le code n'est pas 1-1
+//    (recherche jusqu'à 120 jours avant la période, la série peut commencer le mois
+//    précédent). Le libellé suit le code. Aucune absence qualifiée trouvée : 1-1 conservé.
+// ---------------------------------------------------------------
+const RE_MAT2 = /^[0-9A-Za-z_-]{1,20}$/;
+const LIB_630 = 'Absence non rémunérée (non autorisée)';
+export async function applyRrhAbsenceCodes(env, absRows, paieRows, url) {
+  if (!Array.isArray(absRows) || !absRows.length) return absRows;
+  const out = absRows.map((r) => ({ ...r }));
+  const code = (r) => norm(r.code).replace(/^AB-/, '');
+  const retard = (r) => { if (code(r) === '000') { r.code = 'AB-630'; r.libelle = LIB_630; } };
+  const mats = [...new Set(out.filter((r) => code(r) === '1-1').map((r) => norm(r.matricule)).filter((m) => RE_MAT2.test(m)))];
+  if (mats.length) {
+    const per = exportPeriods(paieRows || [], url);
+    const from = new Date(`${per.from}T00:00:00Z`); from.setUTCDate(from.getUTCDate() - 120);
+    const sql = `
+SELECT DISTINCT rh.matricule, TO_CHAR(a.debut AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, a.debut, ta.code, ta.libelle
+FROM lots l
+JOIN absences a ON a.id = l.absence_id
+JOIN types_absences ta ON ta.id = a.type_absence_id
+JOIN utilisateur_informations_rh rh ON rh.utilisateur_id = l.utilisateur_id
+WHERE rh.matricule IN (${mats.map((m) => `'${m}'`).join(', ')})
+  AND a.debut >= '${from.toISOString().slice(0, 10)}' AND a.debut < '${per.to}'
+ORDER BY rh.matricule, a.debut`;
+    const qualif = new Map(); // matricule|jour -> { code, libelle } pour chaque jour 1-1
+    let mat = null, last = null;
+    for (const x of await runQueryOnDatabase(env, DATABASE_ID, sql)) {
+      if (x.matricule !== mat) { mat = x.matricule; last = null; }
+      if (norm(x.code) === '1-1') { if (last) qualif.set(`${norm(mat)}|${x.jour}`, last); }
+      else last = { code: norm(x.code), libelle: x.libelle };
+    }
+    for (const r of out) {
+      if (code(r) !== '1-1') continue;
+      const q = qualif.get(`${norm(r.matricule)}|${String(r.debut ?? '').slice(0, 10)}`);
+      if (q) { r.code = `AB-${q.code}`; r.libelle = q.libelle; }
+    }
+  }
+  for (const r of out) retard(r); // après le 1-1 : une série ouverte par un retard devient 630
   return out;
 }

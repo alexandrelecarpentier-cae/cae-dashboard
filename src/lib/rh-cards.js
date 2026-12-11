@@ -10,7 +10,7 @@ import { runDashcardQuery, fetchDashboardParamValues, requireConfig, jsonRespons
 import { EXCLUDED_CLIENT_NAMES } from './excluded-clients.js';
 import { formatSilae, newSilaeContext, silaeNote } from './silae-format.js';
 import { addPrimeByod } from './byod.js';
-import { applyRrhCozlab } from './rrh-cozlab.js';
+import { applyRrhCozlab, applyRrhAbsenceCodes } from './rrh-cozlab.js';
 
 // Filtres du dashboard 39 : id Metabase + type + forme de la valeur attendue.
 const FILTERS = {
@@ -163,6 +163,8 @@ async function handleRhCards(url, env, group) {
       results[i] = res;
       const ids = new Set(src.map((r) => String(r[c.restrictTo.fromKey] ?? '').trim()));
       raw[i] = applyPostFilters(dropExcludedClients(res), url, post(c)).filter((r) => ids.has(String(r[c.restrictTo.key] ?? '').trim()));
+      // /rrh seulement : retard 000 => 630, séries « 1-1 » => code de l'absence qui ouvre la série (cf. rrh-cozlab.js)
+      if (group === 'export' && tabKey === 'paie' && url.searchParams.get('src') === 'rrh') raw[i] = await applyRrhAbsenceCodes(env, raw[i], raw[0], url);
     }
     // /rh-export-silae : valeurs converties au format Silae (cf. silae-format.js), après tous les filtres.
     // l'onglet Export de paie reprend tel quel le format du dashboard Metabase (pas de conversion Silae)

@@ -9,9 +9,11 @@
 //     (TAUX_JOUR), sans plafond mensuel, arrondi à 2 décimales par ligne ;
 //   - calculé ligne par ligne : chaque mission reçoit sa part selon ses
 //     propres jours (mission 1 => jours 1, mission 2 => jours 2).
-//   - début = première charte acceptée après le dernier refus (une charte par
-//     mission : une nouvelle charte acceptée ne remet pas le compteur à zéro) ;
-//     si la charte la plus récente est « refuse », pas de prime ;
+//   - périodes (Alex, 11/12/2026) : la prime court à partir d'une charte
+//     acceptée et s'arrête au jour d'une charte refusée (le jour du refus n'est
+//     plus payé) ; une nouvelle charte acceptée la relance. Les jours travaillés
+//     avant le refus restent payés. Chartes non signées (choix vide) ignorées ;
+//     aucune charte = pas de prime ;
 //   - réglage employees.byod_preference (CozLab) prioritaire : « toujours »
 //     = prime sur tous les jours travaillés, « jamais » = aucune prime.
 // Le choix accepte / refuse n'existe que dans la base « CozLab Production »
@@ -32,6 +34,7 @@ SELECT e.cozapp_uid AS uid, b.choice, b.signed_at
 FROM byod_charters b
 JOIN employees e ON e.id = b.employee_id
 WHERE e.cozapp_uid IS NOT NULL AND b.signed_at IS NOT NULL
+  AND b.choice IN ('accepte', 'refuse')
 ORDER BY e.cozapp_uid, b.signed_at`;
 
 const SQL_PREF = `SELECT cozapp_uid AS uid, byod_preference FROM employees WHERE cozapp_uid IS NOT NULL AND byod_preference IN ('toujours', 'jamais')`;
@@ -116,14 +119,16 @@ export async function addPrimeByod(env, rows, url) {
   const uidToMat = await uidsByMatricule(env, rows);
   const charters = await runQueryOnDatabase(env, COZLAB_DATABASE_ID, SQL_CHARTES);
   dbg.uids = uidToMat.size; dbg.chartes = charters.length; dbg.charte_ex = charters[0];
-  const sig = new Map(); // uid -> jour de début (AAAA-MM-JJ)
-  // une charte est signée à chaque mission : la prime court depuis la première charte acceptée
-  // qui suit le dernier refus (une nouvelle charte acceptée ne remet pas le compteur à zéro)
-  for (const c of charters) { // triées par uid puis signed_at
+  const sig = new Map(); // uid -> périodes [[début, fin exclue | null], ...] (AAAA-MM-JJ)
+  // charte acceptée = ouvre une période (si aucune n'est ouverte) ; charte refusée = la ferme ce jour-là
+  for (const c of charters) { // triées par uid puis signed_at ; seulement accepte / refuse
     const k = String(c.uid).trim().toLowerCase();
     if (!uidToMat.has(k)) continue;
-    if (c.choice !== 'accepte') sig.delete(k);
-    else if (!sig.has(k)) sig.set(k, parisDay(c.signed_at));
+    const d = parisDay(c.signed_at), per = sig.get(k) || [];
+    const open = per.length && per[per.length - 1][1] == null;
+    if (c.choice === 'accepte' && !open) per.push([d, null]);
+    else if (c.choice === 'refuse' && open) per[per.length - 1][1] = d;
+    if (per.length) sig.set(k, per);
   }
   // réglage du salarié (employees.byod_preference) : « toujours » = prime sur tous les jours
   // travaillés, même sans charte ; « jamais » = pas de prime ; vide = selon la charte
@@ -131,7 +136,7 @@ export async function addPrimeByod(env, rows, url) {
     const k = String(e.uid).trim().toLowerCase();
     if (!uidToMat.has(k)) continue;
     if (e.byod_preference === 'jamais') sig.delete(k);
-    else if (e.byod_preference === 'toujours') sig.set(k, '1900-01-01');
+    else if (e.byod_preference === 'toujours') sig.set(k, [['1900-01-01', null]]);
   }
   dbg.sig = sig.size; dbg.sig_ex = [...sig].slice(0, 3);
   if (!sig.size) return { rows, count: 0, dbg };
@@ -146,16 +151,16 @@ export async function addPrimeByod(env, rows, url) {
   // 3) jours travaillés depuis le début, par salarié / mission / mois (base Production)
   // valeurs injectées : uid validés par RE_UUID, dates générées ici (AAAA-MM-JJ)
   const jours = new Map();
-  const entries = [...sig].filter(([u]) => RE_UUID.test(u));
+  const entries = [...sig].filter(([u]) => RE_UUID.test(u)).flatMap(([u, per]) => per.map(([d, f]) => [u, d, f]));
   for (let i = 0; i < entries.length; i += 400) {
-    const values = entries.slice(i, i + 400).map(([u, d]) => `('${u}'::uuid, '${d}'::date)`).join(', ');
+    const values = entries.slice(i, i + 400).map(([u, d, f]) => `('${u}'::uuid, '${d}'::date, ${f ? `'${f}'::date` : 'NULL::date'})`).join(', ');
     const sql = `
-WITH sig(uid, d) AS (VALUES ${values})
+WITH sig(uid, d, f) AS (VALUES ${values})
 SELECT l.utilisateur_id AS uid, m.code_mission, ${grp} AS ym, COUNT(DISTINCT l.date) AS jours
 FROM lots l
 JOIN sig ON sig.uid = l.utilisateur_id
 JOIN missions m ON m.id = l.mission_id
-WHERE l.date >= sig.d AND l.date >= '${from}' AND l.date < '${to}'
+WHERE l.date >= sig.d AND (sig.f IS NULL OR l.date < sig.f) AND l.date >= '${from}' AND l.date < '${to}'
   AND l.presence_recruteur = true AND l.nombre_horaires_remuneration > 0
 GROUP BY 1, 2, 3`;
     for (const j of await runQueryOnDatabase(env, DATABASE_ID, sql)) {
