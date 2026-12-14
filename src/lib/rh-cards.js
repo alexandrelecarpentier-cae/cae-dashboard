@@ -10,7 +10,7 @@ import { runDashcardQuery, fetchDashboardParamValues, requireConfig, jsonRespons
 import { EXCLUDED_CLIENT_NAMES } from './excluded-clients.js';
 import { formatSilae, newSilaeContext, silaeNote } from './silae-format.js';
 import { addPrimeByod } from './byod.js';
-import { applyRrhCozlab, applyRrhAbsences, filterRrhClient } from './rrh-cozlab.js';
+import { applyRrhCozlab, applyRrhAbsences, applyRrhHeuresTravaillees, filterRrhClient } from './rrh-cozlab.js';
 import { addRrhCheckIds } from './rrh-check.js';
 
 // Filtres du dashboard 39 : id Metabase + type + forme de la valeur attendue.
@@ -154,6 +154,7 @@ async function handleRhCards(url, env, group) {
     if (group === 'export' && tabKey === 'paie' && raw[0]) { const b = await addPrimeByod(env, raw[0], url, { rrh: url.searchParams.get('src') === 'rrh' }); raw[0] = b.rows; byodDebug = b.dbg; }
     // /rrh seulement (src=rrh) : mutuelle et primes de mission lues dans CozLab (cf. rrh-cozlab.js)
     if (group === 'export' && tabKey === 'paie' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await applyRrhCozlab(env, raw[0], url);
+    const rrhCtx = {}; // absences par salarié / mission / mois (feuille 2), pour les heures travaillées
     for (let i = 0; i < tab.cards.length; i++) {
       const c = tab.cards[i];
       if (!c.restrictTo) continue;
@@ -167,8 +168,10 @@ async function handleRhCards(url, env, group) {
       const ids = new Set(src.map((r) => String(r[c.restrictTo.fromKey] ?? '').trim()));
       raw[i] = applyPostFilters(dropExcludedClients(res), url, post(c)).filter((r) => ids.has(String(r[c.restrictTo.key] ?? '').trim()));
       // /rrh seulement : mêmes missions que la feuille 1, retard 000 => 630, séries « 1-1 », heures maladie alignées (cf. rrh-cozlab.js)
-      if (group === 'export' && tabKey === 'paie' && url.searchParams.get('src') === 'rrh') raw[i] = await applyRrhAbsences(env, raw[i], raw[0], url);
+      if (group === 'export' && tabKey === 'paie' && url.searchParams.get('src') === 'rrh') raw[i] = await applyRrhAbsences(env, raw[i], raw[0], url, rrhCtx);
     }
+    // /rrh, /arh, /drh (src=rrh) : « Heures travaillées » (base du contrat − absences) à la place des heures non travaillées, colonnes N à U retirées
+    if (group === 'export' && tabKey === 'paie' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await applyRrhHeuresTravaillees(env, raw[0], url, rrhCtx);
     // /rrh (src=rrh), Check RH paie : id du lot et de la mission pour les liens vers l'admin CozApp (cf. rrh-check.js)
     if (group === 'suivi' && tabKey === 'check' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await addRrhCheckIds(env, raw[0]);
     // /rh-export-silae : valeurs converties au format Silae (cf. silae-format.js), après tous les filtres.

@@ -231,7 +231,8 @@ export async function filterRrhClient(env, rows, client) {
   return rows.filter((r) => ok.has(norm(r['Codes analytiques'])));
 }
 
-export async function applyRrhAbsences(env, absRows, paieRows, url) {
+export async function applyRrhAbsences(env, absRows, paieRows, url, ctx = {}) {
+  ctx.absMois = new Map(); // matricule|mission|AAAA-MM -> heures d'absence (toutes les absences de la feuille 2), pour les heures travaillées
   if (!Array.isArray(absRows) || !absRows.length) {
     for (const r of paieRows || []) for (const [col] of COLS_ABS) if (col in r) r[col] = typeof r[col] === 'number' ? 0 : '0';
     return absRows;
@@ -290,6 +291,8 @@ ORDER BY rh.matricule, a.debut`) : [];
   // 4) colonnes d'absence de la feuille 1 = heures réelles de la feuille 2
   const tot = new Map(); // colonne|matricule|mission|période -> heures
   for (const r of out) {
+    const km = `${norm(r.matricule)}|${r._mission}|${r._jour.slice(0, 7)}`;
+    ctx.absMois.set(km, (ctx.absMois.get(km) || 0) + toNumber(r.VALEUR));
     const col = COL_OF.get(code(r));
     if (!col) continue;
     const pk = per.mode === 'mois' ? r._jour.slice(0, 7) : 'P';
@@ -309,3 +312,104 @@ ORDER BY rh.matricule, a.debut`) : [];
   }
   return out.map(({ _mission, _jour, ...r }) => r);
 }
+
+// ---------------------------------------------------------------
+// Heures travaillées sur /rrh, /arh, /drh (src=rrh), demande d'Alex du 14/12/2026 :
+//  - « Heures non travaillées » de la carte 290 remplacée, à la même place, par
+//    « Heures travaillées » = base mensuelle du contrat − heures d'absence du mois ;
+//  - base mensuelle = même logique que la carte 290 (point 16) : durée hebdo en vigueur
+//    chaque jour calendaire du mois (dernier avenant « changement de durée / horaires »
+//    signé, publié ou ignoré avec durée saisie et date d'effet <= jour ; avenant sans
+//    date de début = toute la mission ; sinon durée du contrat), moyenne × 52 / 12,
+//    arrondie à 2 décimales (35 h = 151,67) ;
+//  - absences = somme des heures (VALEUR) de la feuille 2, toutes absences confondues,
+//    pour le salarié, la mission et le mois (après les transformations 1-1 / 000) ;
+//    jamais négatif ;
+//  - colonnes N à U de l'export retirées (congés payés, repos compensateur, repos
+//    compensateur pénibilité, arrêt maladie : nombres et dates), le détail étant en feuille 2.
+// /rh-export-silae (sans src=rrh) garde la carte 290 telle quelle.
+// ---------------------------------------------------------------
+const COLS_RETIREES = new Set([
+  'Nombre de Conges payés', 'Dates de congés payés',
+  'Nombre de Repos compensateur', 'Dates de repos compensateur',
+  'Nombre de Repos compensateur Pénibilité', 'Dates de repos compensateur pénibilité',
+  "Nombre d'heures arrêt maladie", "Dates de l'arrêt maladie",
+]);
+const RE_CODE = /^[0-9A-Za-z_-]{1,30}$/;
+
+export async function applyRrhHeuresTravaillees(env, rows, url, ctx = {}) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const lc = (v) => String(v ?? '').trim().toLowerCase();
+  const per = exportPeriods(rows, url);
+  const absMois = ctx.absMois || new Map();
+
+  // base mensuelle par salarié | mission | mois, et mois où le salarié a des lots sur la mission (= lignes de la carte 290)
+  const uidToMat = await uidsByMatricule(env, rows);
+  const uids = [...uidToMat.keys()].filter((u) => RE_UUID.test(u));
+  const codes = [...new Set(rows.map((r) => norm(r['Codes analytiques'])).filter((c) => RE_CODE.test(c)))];
+  const base = new Map(); // matricule|code|AAAA-MM -> base
+  const moisAvecLots = new Map(); // matricule|code -> [AAAA-MM] du plus récent au plus ancien
+  if (uids.length && codes.length && RE_DAY2.test(per.from) && RE_DAY2.test(per.to)) {
+    for (let i = 0; i < uids.length; i += 400) {
+      const list = uids.slice(i, i + 400).map((u) => `'${u}'`).join(', ');
+      const sql = `
+WITH c AS (
+  SELECT DISTINCT ON (utilisateur_id, mission_id) utilisateur_id, mission_id, duree
+  FROM contrats WHERE utilisateur_id IN (${list})
+  ORDER BY utilisateur_id, mission_id, CASE WHEN oneflow_status = 'signe' THEN 0 ELSE 1 END, updated_at DESC
+), cm AS (
+  SELECT c.*, m.code_mission FROM c JOIN missions m ON m.id = c.mission_id
+  WHERE m.code_mission IN (${codes.map((x) => `'${x}'`).join(', ')})
+), ad AS (
+  SELECT ca.utilisateur_id, ca.mission_id, a.duree, a.created_at, COALESCE(a.date_debut, '-infinity'::date) AS date_effet
+  FROM avenants a
+  JOIN types_avenants t ON t.id = a.type_avenant_id
+  JOIN contrats ca ON ca.id = a.contrat_id
+  WHERE ca.utilisateur_id IN (${list})
+    AND t.categorie = 'avenant' AND t.libelle ~* 'changement (de )?(durée|horaire)'
+    AND a.oneflow_status IN ('signe', 'skip', 'publie') AND a.duree IS NOT NULL
+), mois AS (
+  SELECT generate_series(date_trunc('month', '${per.from}'::date), ('${per.to}'::date - 1), INTERVAL '1 month')::date AS m
+)
+SELECT cm.utilisateur_id AS uid, cm.code_mission, TO_CHAR(mois.m, 'YYYY-MM') AS ym,
+  ROUND((SELECT SUM(COALESCE(
+      (SELECT ad.duree FROM ad WHERE ad.utilisateur_id = cm.utilisateur_id AND ad.mission_id = cm.mission_id AND ad.date_effet <= j.d::date
+       ORDER BY ad.date_effet DESC, ad.created_at DESC LIMIT 1),
+      cm.duree, 0))::numeric / COUNT(*)
+    FROM generate_series(mois.m, mois.m + INTERVAL '1 month - 1 day', INTERVAL '1 day') AS j(d)) * 52 / 12, 2) AS base,
+  EXISTS (SELECT 1 FROM lots l WHERE l.utilisateur_id = cm.utilisateur_id AND l.mission_id = cm.mission_id
+    AND l.date >= GREATEST(mois.m, '${per.from}'::date) AND l.date < LEAST((mois.m + INTERVAL '1 month')::date, '${per.to}'::date)) AS a_lots
+FROM cm CROSS JOIN mois
+ORDER BY 1, 2, 3 DESC`;
+      for (const x of await runQueryOnDatabase(env, DATABASE_ID, sql)) {
+        const mat = uidToMat.get(lc(x.uid));
+        if (!mat) continue;
+        const k = `${mat}|${norm(x.code_mission)}`;
+        base.set(`${k}|${x.ym}`, toNumber(x.base));
+        if (x.a_lots) { if (!moisAvecLots.has(k)) moisAvecLots.set(k, []); moisAvecLots.get(k).push(x.ym); }
+      }
+    }
+  }
+
+  // mois de chaque ligne : colonnes FILTRE_* si présentes, sinon ordre de la carte 290 (mois décroissants)
+  const rang = new Map();
+  return rows.map((r) => {
+    const k = `${norm(r.Matricule)}|${norm(r['Codes analytiques'])}`;
+    let ym = per.mode === 'mois' ? per.keyOf(r) : null;
+    if (!ym) {
+      const ms = moisAvecLots.get(k) || [];
+      const n = rang.get(k) || 0; rang.set(k, n + 1);
+      ym = ms[Math.min(n, ms.length - 1)] || null;
+    }
+    const b = ym != null ? base.get(`${k}|${ym}`) : undefined;
+    const ht = b == null ? null : round2(Math.max(0, b - (absMois.get(`${k}|${ym}`) || 0)));
+    const out = {};
+    for (const c of Object.keys(r)) {
+      if (COLS_RETIREES.has(c)) continue;
+      if (c === 'Heures non travaillées') { const t = typeof r[c] === 'number' || r[c] == null; out['Heures travaillées'] = ht == null ? null : (t ? ht : String(ht)); continue; }
+      out[c] = r[c];
+    }
+    return out;
+  });
+}
+const RE_DAY2 = /^\d{4}-\d{2}-\d{2}$/;
