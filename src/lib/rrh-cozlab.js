@@ -322,6 +322,11 @@ ORDER BY rh.matricule, a.debut`) : [];
 //    signé, publié ou ignoré avec durée saisie et date d'effet <= jour ; avenant sans
 //    date de début = toute la mission ; sinon durée du contrat), moyenne × 52 / 12,
 //    arrondie à 2 décimales (35 h = 151,67) ;
+//  - base proratisée en jours calendaires (Alex, 14/12/2026) : seuls comptent les jours du mois
+//    compris entre la date de début du contrat et sa date de fin (avenant FPE / rupture en
+//    priorité, sinon dernier avenant « changement de durée », sinon contrat) et dans la période
+//    du filtre ; base = somme des durées hebdo de ces jours / nb de jours du mois × 52 / 12
+//    (ex. 35 h, 2 jours sur 30 : 151,67 × 2 / 30 = 10,11) ;
 //  - absences = somme des heures (VALEUR) de la feuille 2, toutes absences confondues,
 //    pour le salarié, la mission et le mois (après les transformations 1-1 / 000) ;
 //    jamais négatif ;
@@ -354,11 +359,25 @@ export async function applyRrhHeuresTravaillees(env, rows, url, ctx = {}) {
       const list = uids.slice(i, i + 400).map((u) => `'${u}'`).join(', ');
       const sql = `
 WITH c AS (
-  SELECT DISTINCT ON (utilisateur_id, mission_id) utilisateur_id, mission_id, duree
+  SELECT DISTINCT ON (utilisateur_id, mission_id) utilisateur_id, mission_id, duree, date_debut, date_fin
   FROM contrats WHERE utilisateur_id IN (${list})
   ORDER BY utilisateur_id, mission_id, CASE WHEN oneflow_status = 'signe' THEN 0 ELSE 1 END, updated_at DESC
+), fca AS (
+  -- date de fin : avenant FPE / rupture en priorité, sinon dernier « changement de durée » (carte 290, point 15)
+  SELECT DISTINCT ON (ca.utilisateur_id, ca.mission_id) ca.utilisateur_id, ca.mission_id, a.date_fin
+  FROM avenants a
+  JOIN types_avenants t ON t.id = a.type_avenant_id
+  JOIN contrats ca ON ca.id = a.contrat_id
+  WHERE ca.utilisateur_id IN (${list})
+    AND a.oneflow_status IN ('signe', 'skip', 'publie') AND a.date_fin IS NOT NULL
+    AND (t.categorie IN ('fin_period_essai', 'rupture') OR (t.categorie = 'avenant' AND t.libelle ~* 'changement de durée'))
+  ORDER BY ca.utilisateur_id, ca.mission_id,
+    CASE WHEN t.categorie IN ('fin_period_essai', 'rupture') THEN 0 ELSE 1 END,
+    COALESCE(a.date_debut, (a.created_at AT TIME ZONE 'Europe/Paris')::date) DESC, a.created_at DESC
 ), cm AS (
-  SELECT c.*, m.code_mission FROM c JOIN missions m ON m.id = c.mission_id
+  SELECT c.utilisateur_id, c.mission_id, c.duree, c.date_debut, COALESCE(fca.date_fin, c.date_fin) AS date_fin, m.code_mission
+  FROM c JOIN missions m ON m.id = c.mission_id
+  LEFT JOIN fca ON fca.utilisateur_id = c.utilisateur_id AND fca.mission_id = c.mission_id
   WHERE m.code_mission IN (${codes.map((x) => `'${x}'`).join(', ')})
 ), ad AS (
   SELECT ca.utilisateur_id, ca.mission_id, a.duree, a.created_at, COALESCE(a.date_debut, '-infinity'::date) AS date_effet
@@ -372,10 +391,13 @@ WITH c AS (
   SELECT generate_series(date_trunc('month', '${per.from}'::date), ('${per.to}'::date - 1), INTERVAL '1 month')::date AS m
 )
 SELECT cm.utilisateur_id AS uid, cm.code_mission, TO_CHAR(mois.m, 'YYYY-MM') AS ym,
-  ROUND((SELECT SUM(COALESCE(
+  ROUND((SELECT SUM(CASE WHEN j.d::date >= '${per.from}'::date AND j.d::date < '${per.to}'::date
+                          AND (cm.date_debut IS NULL OR j.d::date >= cm.date_debut)
+                          AND (cm.date_fin IS NULL OR j.d::date <= cm.date_fin)
+                     THEN COALESCE(
       (SELECT ad.duree FROM ad WHERE ad.utilisateur_id = cm.utilisateur_id AND ad.mission_id = cm.mission_id AND ad.date_effet <= j.d::date
        ORDER BY ad.date_effet DESC, ad.created_at DESC LIMIT 1),
-      cm.duree, 0))::numeric / COUNT(*)
+      cm.duree, 0) ELSE 0 END)::numeric / COUNT(*)
     FROM generate_series(mois.m, mois.m + INTERVAL '1 month - 1 day', INTERVAL '1 day') AS j(d)) * 52 / 12, 2) AS base,
   EXISTS (SELECT 1 FROM lots l WHERE l.utilisateur_id = cm.utilisateur_id AND l.mission_id = cm.mission_id
     AND l.date >= GREATEST(mois.m, '${per.from}'::date) AND l.date < LEAST((mois.m + INTERVAL '1 month')::date, '${per.to}'::date)) AS a_lots
