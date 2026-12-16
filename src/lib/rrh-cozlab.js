@@ -342,15 +342,17 @@ ORDER BY rh.matricule, a.debut`) : [];
 //  - responsable d'équipe (« Intitulé de poste » commençant par RE : RE, RER, REF, RERF…) :
 //    + 1 h sur chacun des 4 premiers jours travaillés de chaque semaine (lundi → dimanche),
 //    quel que soit le nombre d'heures rémunérées ce jour-là (sauf 0) ;
-//  - « Heures travaillées » = somme de ces heures (RE compris) sur le mois, dans la période du filtre ;
+//  - « Heures travaillées » = somme de ces heures (RE compris) sur le mois, dans la période du filtre,
+//    MOINS les heures complémentaires 25 % et 50 % (ex. 39 h dans la semaine => 35 h + 4 h à 25 %) ;
 //  - par semaine : heures au-delà de 35 h, dans la limite de 8 h (35 → 43 h) => « Heures
 //    complémentaires 25% » ; au-delà de 43 h => « Heures complémentaires 50% » ; 35 h fixes,
 //    quelle que soit la durée du contrat ;
 //  - semaine à cheval sur deux mois : chaque partie est comptée dans son mois (même découpage
 //    que la carte 290) ; les 4 premiers jours RE se lisent sur la semaine entière ;
-//  - libellés sans « Dont » (« Heures complémentaires 25% / 50% »), même place dans l'export.
+//  - libellés sans « Dont » (« Heures complémentaires 25% / 50% », « Heures jours fériés »), même place dans l'export.
 // ---------------------------------------------------------------
 const COLS_HC = { 'Dont heures complémentaires 25%': 'Heures complémentaires 25%', 'Dont heures complémentaires 50%': 'Heures complémentaires 50%' };
+const COLS_RENOMMEES = { 'Dont heures jours fériés': 'Heures jours fériés' }; // valeur de la carte 290, libellé sans « Dont »
 const SEUIL_HC = 35, TRANCHE_25 = 8, BONUS_RE = 1, JOURS_RE = 4;
 const lundi = (d) => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
 const COLS_RETIREES = new Set([
@@ -490,15 +492,16 @@ FROM j`;
     // une seule ligne par salarié / mission / mois reçoit les heures (les doublons éventuels : 0)
     const e = ym != null && !dejaVu.has(`${k}|${ym}`) ? reel.get(`${k}|${ym}`) : null;
     if (ym != null) dejaVu.add(`${k}|${ym}`);
-    const ht = ym == null ? null : round2(e ? e.total : 0);
     const { h25, h50 } = hc(e);
+    // heures travaillées hors heures complémentaires (Alex, 16/12/2026 : 39 h dans la semaine => 35 + 4 en 25 %)
+    const ht = ym == null ? null : round2(Math.max(0, (e ? e.total : 0) - h25 - h50));
     const out = {};
     for (const c of Object.keys(r)) {
       if (COLS_RETIREES.has(c)) continue;
       const t = typeof r[c] === 'number' || r[c] == null;
       if (c === 'Heures non travaillées') { out['Heures travaillées'] = ht == null ? null : (t ? ht : String(ht)); continue; }
       if (COLS_HC[c]) { const v = ym == null ? r[c] : (c.includes('25') ? h25 : h50); out[COLS_HC[c]] = ym == null || t ? v : String(v); continue; }
-      out[c] = r[c];
+      out[COLS_RENOMMEES[c] || c] = r[c];
     }
     return out;
   });
