@@ -1,12 +1,11 @@
 // ---------------------------------------------------------------
 // Prime BYOD dans l'export de paie (/api/rh-export?tab=paie, /rrh)
-// Règle (Alex, 12/2026) : charte BYOD acceptée => 15 € par mois au prorata
-// des jours travaillés, ajoutés à la colonne « Prime Exceptionnelle ».
+// Règle (Alex, 12/2026) : charte BYOD acceptée => 0,60 € par jour travaillé
+// (Alex, 16/12/2026 ; avant : 15 € / 21 jours), ajoutés à la colonne « Prime Exceptionnelle ».
 //   - jours travaillés = jours de mission avec recruteur présent et heures
 //     rémunérées > 0 (même définition que la carte 290), comptés à partir du
 //     jour de signature de la charte ;
-//   - forfait par jour travaillé : 15 € / 21 jours = 0,714… € par jour
-//     (TAUX_JOUR), sans plafond mensuel, arrondi à 2 décimales par ligne ;
+//   - forfait par jour travaillé : 0,60 € (TAUX_JOUR, /rrh /arh /drh et /rh-export-silae), sans plafond mensuel, arrondi à 2 décimales par ligne ;
 //   - calculé ligne par ligne : chaque mission reçoit sa part selon ses
 //     propres jours (mission 1 => jours 1, mission 2 => jours 2).
 //   - /rrh (src=rrh) — périodes (Alex, 11/12/2026) : la prime court à partir d'une charte
@@ -26,9 +25,7 @@
 // ---------------------------------------------------------------
 import { runQueryOnDatabase, COZLAB_DATABASE_ID, DATABASE_ID, RE_UUID } from './metabase.js';
 
-export const PRIME_BYOD = 15;
-export const JOURS_REFERENCE = 21;
-export const TAUX_JOUR = PRIME_BYOD / JOURS_REFERENCE;
+export const TAUX_JOUR = 0.6; // € par jour travaillé (Alex, 16/12/2026)
 const COL = 'Prime Exceptionnelle';
 const RE_MAT = /^[0-9A-Za-z_-]{1,20}$/;
 

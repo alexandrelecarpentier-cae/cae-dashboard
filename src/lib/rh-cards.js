@@ -147,7 +147,7 @@ async function handleRhCards(url, env, group) {
     }
     const first = await Promise.all(calls);
     indep.forEach(([c, i], k) => { results[i] = first[k]; raw[i] = applyPostFilters(dropExcludedClients(first[k]), url, post(c)); });
-    // Export de paie : +15 € de prime exceptionnelle si charte BYOD acceptée (cf. byod.js)
+    // Export de paie : +0,60 € par jour travaillé en prime exceptionnelle si charte BYOD acceptée (cf. byod.js)
     // /rrh (src=rrh) : filtre client aussi sur la feuille 1 (la carte 290 ne l'a pas), pour que les deux onglets portent sur les mêmes missions
     if (group === 'export' && tabKey === 'paie' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await filterRrhClient(env, raw[0], readFilterValue(url, 'client').value);
     let byodDebug = null;
@@ -170,7 +170,7 @@ async function handleRhCards(url, env, group) {
       // /rrh seulement : mêmes missions que la feuille 1, retard 000 => 630, séries « 1-1 », heures maladie alignées (cf. rrh-cozlab.js)
       if (group === 'export' && tabKey === 'paie' && url.searchParams.get('src') === 'rrh') raw[i] = await applyRrhAbsences(env, raw[i], raw[0], url, rrhCtx);
     }
-    // /rrh, /arh, /drh (src=rrh) : « Heures travaillées » (base du contrat − absences) à la place des heures non travaillées, colonnes N à U retirées
+    // /rrh, /arh, /drh (src=rrh) : « Heures travaillées » (heures réelles, +1 h RE sur 4 jours/semaine) et heures complémentaires 25 % / 50 % (seuils 35 h / 43 h par semaine), colonnes N à U retirées
     if (group === 'export' && tabKey === 'paie' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await applyRrhHeuresTravaillees(env, raw[0], url, rrhCtx);
     // /rrh (src=rrh), Check RH paie : id du lot et de la mission pour les liens vers l'admin CozApp (cf. rrh-check.js)
     if (group === 'suivi' && tabKey === 'check' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await addRrhCheckIds(env, raw[0]);

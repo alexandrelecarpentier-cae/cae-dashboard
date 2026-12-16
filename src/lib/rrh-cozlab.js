@@ -332,8 +332,27 @@ ORDER BY rh.matricule, a.debut`) : [];
 //    jamais négatif ;
 //  - colonnes N à U de l'export retirées (congés payés, repos compensateur, repos
 //    compensateur pénibilité, arrêt maladie : nombres et dates), le détail étant en feuille 2.
+//  - 16/12/2026 (Alex) : « Heures travaillées » = heures réellement travaillées et heures
+//    complémentaires recalculées (voir HEURES COMPLÉMENTAIRES ci-dessous).
 // /rh-export-silae (sans src=rrh) garde la carte 290 telle quelle.
+//
+// HEURES COMPLÉMENTAIRES (Alex, 16/12/2026), /rrh /arh /drh :
+//  - heures du jour = heures rémunérées des lots du salarié sur la mission, recruteur présent
+//    (même définition que la carte 290) ; jour travaillé = heures > 0 ;
+//  - responsable d'équipe (« Intitulé de poste » commençant par RE : RE, RER, REF, RERF…) :
+//    + 1 h sur chacun des 4 premiers jours travaillés de chaque semaine (lundi → dimanche),
+//    quel que soit le nombre d'heures rémunérées ce jour-là (sauf 0) ;
+//  - « Heures travaillées » = somme de ces heures (RE compris) sur le mois, dans la période du filtre ;
+//  - par semaine : heures au-delà de 35 h, dans la limite de 8 h (35 → 43 h) => « Heures
+//    complémentaires 25% » ; au-delà de 43 h => « Heures complémentaires 50% » ; 35 h fixes,
+//    quelle que soit la durée du contrat ;
+//  - semaine à cheval sur deux mois : chaque partie est comptée dans son mois (même découpage
+//    que la carte 290) ; les 4 premiers jours RE se lisent sur la semaine entière ;
+//  - libellés sans « Dont » (« Heures complémentaires 25% / 50% »), même place dans l'export.
 // ---------------------------------------------------------------
+const COLS_HC = { 'Dont heures complémentaires 25%': 'Heures complémentaires 25%', 'Dont heures complémentaires 50%': 'Heures complémentaires 50%' };
+const SEUIL_HC = 35, TRANCHE_25 = 8, BONUS_RE = 1, JOURS_RE = 4;
+const lundi = (d) => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
 const COLS_RETIREES = new Set([
   'Nombre de Conges payés', 'Dates de congés payés',
   'Nombre de Repos compensateur', 'Dates de repos compensateur',
@@ -413,8 +432,53 @@ ORDER BY 1, 2, 3 DESC`;
     }
   }
 
+  // heures réellement travaillées par jour (lots), pour les heures travaillées et complémentaires
+  const estRE = new Set(); // matricule|code des responsables d'équipe
+  for (const r of rows) if (/^RE/i.test(norm(r['Intitulé de poste']))) estRE.add(`${norm(r.Matricule)}|${norm(r['Codes analytiques'])}`);
+  const reel = new Map(); // matricule|code|AAAA-MM -> { total, sem: Map(lundi -> heures) }
+  if (uids.length && codes.length && RE_DAY2.test(per.from) && RE_DAY2.test(per.to)) {
+    for (let i = 0; i < uids.length; i += 400) {
+      const list = uids.slice(i, i + 400).map((u) => `'${u}'`).join(', ');
+      const sql = `
+WITH j AS (
+  SELECT l.utilisateur_id AS uid, m.code_mission, l.date, SUM(COALESCE(l.nombre_horaires_remuneration, 0)) AS h
+  FROM lots l JOIN missions m ON m.id = l.mission_id
+  WHERE l.utilisateur_id IN (${list}) AND m.code_mission IN (${codes.map((x) => `'${x}'`).join(', ')})
+    AND l.presence_recruteur = true
+    AND l.date >= date_trunc('week', '${per.from}'::date)::date AND l.date < '${per.to}'::date + 7
+  GROUP BY 1, 2, 3
+  HAVING SUM(COALESCE(l.nombre_horaires_remuneration, 0)) > 0
+)
+SELECT uid, code_mission, TO_CHAR(date, 'YYYY-MM-DD') AS jour, h,
+  ROW_NUMBER() OVER (PARTITION BY uid, code_mission, date_trunc('week', date) ORDER BY date) AS rang_semaine
+FROM j`;
+      for (const x of await runQueryOnDatabase(env, DATABASE_ID, sql)) {
+        const mat = uidToMat.get(lc(x.uid));
+        const jour = String(x.jour || '');
+        if (!mat || jour < per.from || jour >= per.to) continue;
+        const k = `${mat}|${norm(x.code_mission)}`;
+        const h = toNumber(x.h) + (estRE.has(k) && Number(x.rang_semaine) <= JOURS_RE ? BONUS_RE : 0);
+        const km = `${k}|${jour.slice(0, 7)}`;
+        if (!reel.has(km)) reel.set(km, { total: 0, sem: new Map() });
+        const e = reel.get(km);
+        e.total += h;
+        const w = lundi(jour);
+        e.sem.set(w, (e.sem.get(w) || 0) + h);
+      }
+    }
+  }
+  const hc = (e) => {
+    let h25 = 0, h50 = 0;
+    for (const t of (e ? e.sem.values() : [])) {
+      h25 += Math.min(TRANCHE_25, Math.max(0, t - SEUIL_HC));
+      h50 += Math.max(0, t - SEUIL_HC - TRANCHE_25);
+    }
+    return { h25: round2(h25), h50: round2(h50) };
+  };
+
   // mois de chaque ligne : colonnes FILTRE_* si présentes, sinon ordre de la carte 290 (mois décroissants)
   const rang = new Map();
+  const dejaVu = new Set();
   return rows.map((r) => {
     const k = `${norm(r.Matricule)}|${norm(r['Codes analytiques'])}`;
     let ym = per.mode === 'mois' ? per.keyOf(r) : null;
@@ -423,12 +487,17 @@ ORDER BY 1, 2, 3 DESC`;
       const n = rang.get(k) || 0; rang.set(k, n + 1);
       ym = ms[Math.min(n, ms.length - 1)] || null;
     }
-    const b = ym != null ? base.get(`${k}|${ym}`) : undefined;
-    const ht = b == null ? null : round2(Math.max(0, b - (absMois.get(`${k}|${ym}`) || 0)));
+    // une seule ligne par salarié / mission / mois reçoit les heures (les doublons éventuels : 0)
+    const e = ym != null && !dejaVu.has(`${k}|${ym}`) ? reel.get(`${k}|${ym}`) : null;
+    if (ym != null) dejaVu.add(`${k}|${ym}`);
+    const ht = ym == null ? null : round2(e ? e.total : 0);
+    const { h25, h50 } = hc(e);
     const out = {};
     for (const c of Object.keys(r)) {
       if (COLS_RETIREES.has(c)) continue;
-      if (c === 'Heures non travaillées') { const t = typeof r[c] === 'number' || r[c] == null; out['Heures travaillées'] = ht == null ? null : (t ? ht : String(ht)); continue; }
+      const t = typeof r[c] === 'number' || r[c] == null;
+      if (c === 'Heures non travaillées') { out['Heures travaillées'] = ht == null ? null : (t ? ht : String(ht)); continue; }
+      if (COLS_HC[c]) { const v = ym == null ? r[c] : (c.includes('25') ? h25 : h50); out[COLS_HC[c]] = ym == null || t ? v : String(v); continue; }
       out[c] = r[c];
     }
     return out;
