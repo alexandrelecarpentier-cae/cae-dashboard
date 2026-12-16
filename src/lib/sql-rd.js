@@ -273,6 +273,15 @@ ORDER BY 1 DESC, 2;`;
 // est fourni, ajoute le contrôle "👯 Doublon iban" juste avant "Donateur
 // multiple". Les autres dashboards ne le passent pas : leur résultat est
 // inchangé.
+// Nom de famille normalisé pour « Suspicion fraude » (16/12/2026, aligné
+// sur la tâche de blocage des dons) : espaces en bord, casse et accents
+// ignorés (« Prestot » saisi avec un espace final = « Prestot »). Pas
+// d'extension unaccent en base, et LOWER n'y met pas en minuscule les
+// lettres accentuées : translate() avant LOWER.
+function nomNormalise(expr) {
+  return `LOWER(TRIM(translate(${expr}, 'àâäáãåçéèêëíìîïñóòôöõúùûüýÿÀÂÄÁÃÅÇÉÈÊËÍÌÎÏÑÓÒÔÖÕÚÙÛÜÝŸ', 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUYY')))`;
+}
+
 function donMotifCase(dfAlias, donAlias, upActuelAlias, ucActuelAlias, rcTiersAlias, dtsAlias, ibanAlias = null) {
   const ibanWhen = ibanAlias
     ? `WHEN ${ibanAlias}.donateur_id IS NOT NULL THEN '👯 Doublon iban'\n      `
@@ -280,7 +289,7 @@ function donMotifCase(dfAlias, donAlias, upActuelAlias, ucActuelAlias, rcTiersAl
   return `CASE
       WHEN ${donAlias}.email ILIKE '%test%' OR ${donAlias}.prenom ILIKE '%test%' OR ${donAlias}.nom ILIKE '%test%' THEN '🧪 Test'
       WHEN ${donAlias}.date_de_naissance > ${dfAlias}.created_at::date - INTERVAL '18 years' THEN '🚨 Donateur mineur'
-      WHEN LOWER(${donAlias}.nom) = LOWER(${upActuelAlias}.nom) THEN '🚩 Suspicion fraude'
+      WHEN ${nomNormalise(`${donAlias}.nom`)} = ${nomNormalise(`${upActuelAlias}.nom`)} THEN '🚩 Suspicion fraude'
       WHEN (LOWER(${donAlias}.email) = LOWER(${ucActuelAlias}.email) OR NULLIF(${donAlias}.telephone_mobile,'') = ${ucActuelAlias}.telephone OR NULLIF(${donAlias}.telephone_fixe,'') = ${ucActuelAlias}.telephone)
            THEN '🆔 Coordonnées du recruteur'
       WHEN ${rcTiersAlias}.utilisateur_id IS NOT NULL THEN '🆔 Coordonnées d''un autre recruteur'
