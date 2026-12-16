@@ -10,6 +10,9 @@
 //   - statuts     : question 359 "Suivi du statut des dons"
 //   - types       : question 356 "Suivi des dons" (rue / site privé)
 //   - dons        : question 405 "Liste des dons"
+//   - bloques     : onglet « Don bloqué » (12/2026) : dons bloqués, raison
+//                   (alerte qualité ou code banque bloqué), auteur et date
+//                   du blocage tirés du journal versions (PaperTrail)
 //   - actifs      : question 611 "Salariés actifs (hors FRGEN)" (12/2026),
 //                   indépendante des filtres de la page
 // La question 497 "Veille qualité" est en base MySQL Legacy (base 7), que
@@ -26,7 +29,7 @@ import { codeBanqueLateral } from './banques.js';
 import { excludeClientsClause } from './excluded-clients.js';
 import { donMotifCase } from './sql-rd.js';
 
-export const QUALITE_SECTIONS = ['kpis', 'qualite', 'transmission', 'statuts', 'types', 'dons', 'actifs'];
+export const QUALITE_SECTIONS = ['kpis', 'qualite', 'transmission', 'statuts', 'types', 'dons', 'bloques', 'actifs'];
 export const STATUTS_DON = ['nouveau', 'en_attente', 'transmis', 'incomplet', 'annule'];
 export const STATUTS_MISSION = ['en_cours', 'terminee', 'en_attente', 'annulee'];
 const LIST_LIMIT = 3000;
@@ -59,7 +62,7 @@ function statutDonClause(p, alias = 'd') {
 //
 // 👯 Doublon iban : l'IBAN du donateur (table informations_bancaires,
 // hors lignes annulées et IBAN vides) est aussi celui d'au moins un autre
-// donateur dont le nom + prénom diffèrent. Un même nom + prénom n'est pas
+// donateur dont le nom + prénom diffèrent (casse, espaces et accents ignorés). Un même nom + prénom n'est pas
 // compté : la base crée un donateur par don, un donateur fidèle aurait sinon
 // toujours un "doublon" (ce cas relève déjà de "Donateur multiple").
 // Les IBAN sont chiffrés en base (chiffrement déterministe : même IBAN = même
@@ -67,6 +70,16 @@ function statutDonClause(p, alias = 'd') {
 // Pas d'index sur iban : la recherche parcourt toute la table (~10-15 s).
 // Doublon iban et Donateur multiple ne portent que sur les dons nouveau /
 // en attente / transmis (le don alerté comme les autres dons comparés).
+// Nom / prénom normalisés pour le doublon iban (demande 16/12/2026) :
+// casse, espaces et accents ignorés (« Léo » = « Leo », « Maëlle » =
+// « Maelle »). Pas d'extension unaccent en base : translate() d'abord (la
+// base ne met pas en minuscule les lettres accentuées), puis LOWER.
+const ACCENTS = 'àâäáãåçéèêëíìîïñóòôöõúùûüýÿÀÂÄÁÃÅÇÉÈÊËÍÌÎÏÑÓÒÔÖÕÚÙÛÜÝŸ';
+const SANS_ACCENTS = 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUYY';
+function normNom(expr) {
+  return `LOWER(TRIM(translate(${expr}, '${ACCENTS}', '${SANS_ACCENTS}')))`;
+}
+
 function qualiteCtes(donsCte) {
   return `recruteur_contacts AS (
     SELECT u_c.email, u_c.telephone, u_c.utilisateur_id,
@@ -101,12 +114,12 @@ iban_pairs AS (
       AND ib2.annulation IS NOT TRUE
     JOIN donateurs d1 ON d1.id = i.donateur_id
     JOIN donateurs d2 ON d2.id = ib2.donateur_id
-    WHERE (LOWER(TRIM(d2.nom)), LOWER(TRIM(d2.prenom))) <> (LOWER(TRIM(d1.nom)), LOWER(TRIM(d1.prenom)))
+    WHERE (${normNom('d2.nom')}, ${normNom('d2.prenom')}) <> (${normNom('d1.nom')}, ${normNom('d1.prenom')})
       AND EXISTS (SELECT 1 FROM dons dx WHERE dx.donateur_id = ib2.donateur_id AND dx.statut IN ('nouveau','en_attente','transmis'))
 ),
 iban_doublon AS (
     SELECT p.donateur_id,
-      COUNT(DISTINCT LOWER(TRIM(d2.nom)) || '|' || LOWER(TRIM(d2.prenom))) AS nb_autres_titulaires,
+      COUNT(DISTINCT ${normNom('d2.nom')} || '|' || ${normNom('d2.prenom')}) AS nb_autres_titulaires,
       STRING_AGG(DISTINCT INITCAP(LOWER(TRIM(d2.prenom))) || ' ' || UPPER(TRIM(d2.nom)), ', ') AS autres_titulaires
     FROM iban_pairs p
     JOIN donateurs d2 ON d2.id = p.autre_id
@@ -378,6 +391,99 @@ LIMIT ${LIST_LIMIT};`;
 }
 
 // ---------------------------------------------------------------
+// bloques — onglet « Don bloqué » (demande 16/12/2026) : un don bloqué
+// (dons.bloque) par ligne, tous statuts (ou le statut choisi).
+// Auteur et date du blocage : dernière ligne du journal `versions`
+// (PaperTrail, item_type 'Don') qui passe `bloque` à vrai. whodunnit =
+// id utilisateur (administrateur CozApp) ou 'job:<NomDuJob>' pour un
+// blocage automatique. Constat 16/12/2026 : tous les dons bloqués ont
+// leur ligne de journal.
+// Raison du blocage :
+//   - job ValideCreationDonJob : code banque du donateur dans
+//     clients.codes_banque_bloques (vérifié sur les 11 cas du 16/12/2026) ;
+//   - sinon, la première alerte qualité « bloquante » qui s'applique, dans
+//     cet ordre : doublon iban, suspicion fraude, coordonnées du recruteur,
+//     coordonnées d'un autre recruteur, montant élevé (mêmes conditions que
+//     le CASE de donMotifCase, mais sans les alertes non bloquantes qui
+//     pourraient les masquer). Recalculée aujourd'hui, pas figée au moment
+//     du blocage ;
+//   - sinon « Blocage manuel, sans alerte ».
+// La colonne motif (alerte affichée dans Suivi qualité) est renvoyée aussi.
+// ---------------------------------------------------------------
+function buildBloquesQuery(p) {
+  return `WITH dons_f AS (
+    SELECT d.*, l.utilisateur_id AS lot_utilisateur_id, l.date AS lot_date,
+      m.code_mission, m.client_id AS mission_client_id,
+      m.responsable_equipe_id, m.responsable_mission_id
+    FROM dons d
+    JOIN lots l ON l.id = d.lot_id
+    JOIN missions m ON m.id = l.mission_id
+    WHERE ${scopeClause(p)}
+      AND d.bloque IS TRUE
+      ${statutDonClause(p)}
+),
+${qualiteCtes('dons_f')},
+blocage AS (
+    SELECT DISTINCT ON (v.item_id) v.item_id, v.whodunnit, v.created_at
+    FROM versions v
+    WHERE v.item_type = 'Don'
+      AND v.item_id IN (SELECT id::text FROM dons_f)
+      AND v.object_changes -> 'bloque' ->> 1 = 'true'
+    ORDER BY v.item_id, v.created_at DESC
+),
+q AS (
+    SELECT
+      df.id AS don_id, df.created_at, df.lot_date, df.statut, df.montant, df.rum, df.type_de_don,
+      df.bloque_le,
+      cl.nom AS asso, df.code_mission,
+      CASE WHEN df.old_cae_id IS NULL THEN 'CozApp' ELSE 'BO' END AS source,
+      INITCAP(LOWER(don.prenom)) || ' ' || UPPER(don.nom) AS donateur,
+      don.email, don.telephone_mobile,
+      INITCAP(LOWER(u_p_actuel.prenom)) || ' ' || UPPER(u_p_actuel.nom) AS recruteur,
+      INITCAP(LOWER(u_p_re.prenom)) || ' ' || UPPER(u_p_re.nom) AS re_nom,
+      INITCAP(LOWER(u_p_rm.prenom)) || ' ' || UPPER(u_p_rm.nom) AS rm_nom,
+      rc_tiers.nom_complet AS recruteur_coordonnees_utilisees,
+      ibd.autres_titulaires AS autres_titulaires_iban,
+      ${MOTIF} AS motif,
+      CASE
+        WHEN ibd.donateur_id IS NOT NULL THEN '👯 Doublon iban'
+        WHEN LOWER(don.nom) = LOWER(u_p_actuel.nom) THEN '🚩 Suspicion fraude'
+        WHEN (LOWER(don.email) = LOWER(u_c_actuel.email) OR NULLIF(don.telephone_mobile,'') = u_c_actuel.telephone OR NULLIF(don.telephone_fixe,'') = u_c_actuel.telephone)
+             THEN '🆔 Coordonnées du recruteur'
+        WHEN rc_tiers.utilisateur_id IS NOT NULL THEN '🆔 Coordonnées d''un autre recruteur'
+        WHEN CAST(NULLIF(REGEXP_REPLACE(df.montant::text, '[^0-9.]', '', 'g'), '') AS NUMERIC) >= 100 THEN '⚠️ Montant élevé'
+      END AS alerte_bloquante,
+      ib.code_banque,
+      (ib.code_banque IS NOT NULL AND ib.code_banque = ANY(cl.codes_banque_bloques)) AS code_banque_bloque,
+      b.whodunnit AS bloque_par_id,
+      CASE
+        WHEN b.whodunnit IS NULL THEN NULL
+        WHEN b.whodunnit LIKE 'job:%' THEN 'Automatique (' || substr(b.whodunnit, 5) || ')'
+        ELSE COALESCE(INITCAP(LOWER(u_p_b.prenom)) || ' ' || UPPER(u_p_b.nom), u_b.email, b.whodunnit)
+      END AS bloque_par,
+      (b.whodunnit LIKE 'job:%') AS bloque_auto,
+      COALESCE(b.created_at, df.bloque_le) AS bloque_a
+    FROM dons_f df
+    ${qualiteJoins()}
+    JOIN clients cl ON cl.id = df.mission_client_id
+    LEFT JOIN LATERAL (${codeBanqueLateral('df')}) ib ON true
+    LEFT JOIN blocage b ON b.item_id = df.id::text
+    LEFT JOIN utilisateurs u_b ON u_b.id::text = b.whodunnit
+    LEFT JOIN utilisateur_informations_personnelles u_p_b ON u_p_b.utilisateur_id = u_b.id
+    LEFT JOIN utilisateur_informations_personnelles u_p_re ON u_p_re.utilisateur_id = df.responsable_equipe_id
+    LEFT JOIN utilisateur_informations_personnelles u_p_rm ON u_p_rm.utilisateur_id = df.responsable_mission_id
+)
+SELECT *,
+  CASE
+    WHEN bloque_par_id = 'job:ValideCreationDonJob' OR (bloque_auto AND code_banque_bloque) THEN '🏦 Code banque bloqué par l''association'
+    ELSE COALESCE(alerte_bloquante, 'Blocage manuel, sans alerte')
+  END AS raison
+FROM (SELECT DISTINCT ON (don_id) * FROM q ORDER BY don_id) x
+ORDER BY bloque_a DESC NULLS LAST
+LIMIT ${LIST_LIMIT};`;
+}
+
+// ---------------------------------------------------------------
 // Listes des filtres (associations, missions, RM, RE).
 // ---------------------------------------------------------------
 function buildFilterListsQuery() {
@@ -439,6 +545,7 @@ function buildQualiteSectionQuery(section, p) {
     case 'statuts': return buildStatutsQuery(p);
     case 'types': return buildTypesQuery(p);
     case 'dons': return buildDonsQuery(p);
+    case 'bloques': return buildBloquesQuery(p);
     case 'actifs': return buildActifsQuery();
     default: throw new Error('section inconnue');
   }

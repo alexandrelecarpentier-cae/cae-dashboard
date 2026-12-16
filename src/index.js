@@ -1102,7 +1102,7 @@ async function handleAnne(url, env) {
 
 // ---------------------------------------------------------------
 // /api/qualite — dashboard Qualité (qualite.html), reprise du dashboard
-// Metabase 42. ?section=kpis|qualite|transmission|statuts|types|dons|actifs
+// Metabase 42. ?section=kpis|qualite|transmission|statuts|types|dons|bloques|actifs
 // (+ lists=1 pour les listes des filtres). Cf. sql-qualite.js.
 // ---------------------------------------------------------------
 async function handleQualite(url, env) {
