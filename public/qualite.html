@@ -622,7 +622,6 @@
       if (r.raison === '👯 Doublon iban') detail = `IBAN aussi utilisé par : ${esc(r.autres_titulaires_iban)}`;
       else if (r.raison === "🆔 Coordonnées d'un autre recruteur" && r.recruteur_coordonnees_utilisees) detail = `Coordonnées de ${esc(r.recruteur_coordonnees_utilisees)}`;
       else if (r.raison === "🏦 Code banque bloqué par l'association") detail = `Code banque ${esc(r.code_banque)}`;
-      else if (r.motif && r.motif !== '✅ Ok') detail = `Alerte qualité : ${esc(r.motif)}`;
       return `<tr><td>${fmtDateTime(r.bloque_a)}</td><td>${esc(r.bloque_par || '—')}</td><td class="motif">${esc(r.raison)}</td><td class="wrap">${detail}</td>
         <td>${fmtDateTime(r.created_at)}</td><td>${esc(r.asso)}</td><td>${esc(r.code_mission)}</td><td>${esc(r.recruteur)}</td><td>${esc(r.re_nom)}</td><td>${esc(r.rm_nom)}</td>
         <td>${esc(r.donateur)}</td><td class="num">${fmtEuro(r.montant)}</td><td>${esc(STATUT_DON_LABELS[r.statut] || r.statut)}</td>
@@ -634,7 +633,7 @@
         <div class="toolbar"><input class="control" type="search" id="bSearch" placeholder="Rechercher (donateur, recruteur, bloqué par, RUM…)" value="${esc(bloquesSearch)}">
         <span class="count">${shown.length} don(s)</span></div>`
         + table(H, body, 'Aucun don bloqué pour ces filtres', 640)
-        + `<div class="note-small">Bloqué le / par : dernier passage du don à « bloqué » dans le journal de CozApp (administrateur, ou « Automatique » pour un blocage fait par l'application). Raison : 🏦 code banque du donateur bloqué par l'association (blocage automatique à la création du don), sinon l'alerte qualité bloquante du don (doublon iban, suspicion fraude, coordonnées du recruteur ou d'un autre recruteur, montant élevé ≥ 100 €), recalculée aujourd'hui. Sans alerte : blocage manuel.</div>`);
+        + `<div class="note-small">Bloqué le / par : dernier passage du don à « bloqué » dans le journal de CozApp (administrateur, ou « Automatique » pour un blocage fait par l'application). Raison : 🏦 code banque du donateur bloqué par l'association (blocage automatique à la création du don), sinon l'alerte qualité la plus importante du don selon le classement des contrôles (le même que dans Suivi qualité), recalculée aujourd'hui. Sans alerte : blocage manuel.</div>`);
     pane.querySelectorAll('#bChips .chip').forEach((c) => c.addEventListener('click', () => { bloquesRaison = c.dataset.r; renderBloques(rows); }));
     const search = pane.querySelector('#bSearch');
     search.addEventListener('input', () => { bloquesSearch = search.value; clearTimeout(search._t); search._t = setTimeout(() => { renderBloques(rows); const n = pane.querySelector('#bSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); });

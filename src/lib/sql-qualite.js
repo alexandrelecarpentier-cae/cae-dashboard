@@ -401,14 +401,11 @@ LIMIT ${LIST_LIMIT};`;
 // Raison du blocage :
 //   - job ValideCreationDonJob : code banque du donateur dans
 //     clients.codes_banque_bloques (vérifié sur les 11 cas du 16/12/2026) ;
-//   - sinon, la première alerte qualité « bloquante » qui s'applique, dans
-//     cet ordre : doublon iban, suspicion fraude, coordonnées du recruteur,
-//     coordonnées d'un autre recruteur, montant élevé (mêmes conditions que
-//     le CASE de donMotifCase, mais sans les alertes non bloquantes qui
-//     pourraient les masquer). Recalculée aujourd'hui, pas figée au moment
-//     du blocage ;
+//   - sinon, l'alerte qualité la plus importante du don, selon le
+//     classement des contrôles (= motif, même CASE que Suivi qualité ;
+//     demande d'Alex 16/12/2026). Recalculée aujourd'hui, pas figée au
+//     moment du blocage ;
 //   - sinon « Blocage manuel, sans alerte ».
-// La colonne motif (alerte affichée dans Suivi qualité) est renvoyée aussi.
 // ---------------------------------------------------------------
 function buildBloquesQuery(p) {
   return `WITH dons_f AS (
@@ -445,14 +442,6 @@ q AS (
       rc_tiers.nom_complet AS recruteur_coordonnees_utilisees,
       ibd.autres_titulaires AS autres_titulaires_iban,
       ${MOTIF} AS motif,
-      CASE
-        WHEN ibd.donateur_id IS NOT NULL THEN '👯 Doublon iban'
-        WHEN LOWER(don.nom) = LOWER(u_p_actuel.nom) THEN '🚩 Suspicion fraude'
-        WHEN (LOWER(don.email) = LOWER(u_c_actuel.email) OR NULLIF(don.telephone_mobile,'') = u_c_actuel.telephone OR NULLIF(don.telephone_fixe,'') = u_c_actuel.telephone)
-             THEN '🆔 Coordonnées du recruteur'
-        WHEN rc_tiers.utilisateur_id IS NOT NULL THEN '🆔 Coordonnées d''un autre recruteur'
-        WHEN CAST(NULLIF(REGEXP_REPLACE(df.montant::text, '[^0-9.]', '', 'g'), '') AS NUMERIC) >= 100 THEN '⚠️ Montant élevé'
-      END AS alerte_bloquante,
       ib.code_banque,
       (ib.code_banque IS NOT NULL AND ib.code_banque = ANY(cl.codes_banque_bloques)) AS code_banque_bloque,
       b.whodunnit AS bloque_par_id,
@@ -476,7 +465,8 @@ q AS (
 SELECT *,
   CASE
     WHEN bloque_par_id = 'job:ValideCreationDonJob' OR (bloque_auto AND code_banque_bloque) THEN '🏦 Code banque bloqué par l''association'
-    ELSE COALESCE(alerte_bloquante, 'Blocage manuel, sans alerte')
+    WHEN motif <> '✅ Ok' THEN motif
+    ELSE 'Blocage manuel, sans alerte'
   END AS raison
 FROM (SELECT DISTINCT ON (don_id) * FROM q ORDER BY don_id) x
 ORDER BY bloque_a DESC NULLS LAST
