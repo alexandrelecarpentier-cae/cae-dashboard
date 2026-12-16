@@ -64,7 +64,7 @@
   .error-banner.show{display:block;}
   .error-banner b{color:var(--red);}
 
-  main{padding:4px 16px 40px; max-width:1200px; margin:0 auto;}
+  main{padding:4px 16px 40px; max-width:none; margin:0;}
 
   .section-label{display:flex; align-items:center; gap:6px; font-size:10px; text-transform:uppercase;
     letter-spacing:.08em; color:var(--muted); font-weight:700; margin:22px 2px 8px;}
@@ -212,7 +212,7 @@
     <button class="tab" data-tab="statuts" type="button">Statut des dons</button>
     <button class="tab" data-tab="types" type="button">Facturation</button>
     <button class="tab" data-tab="dons" type="button">Liste des dons</button>
-    <button class="tab" data-tab="bloques" type="button">Don bloqué</button>
+    <button class="tab" data-tab="bloques" type="button">Dons bloqués</button>
     <button class="tab" data-tab="actifs" type="button">Salariés actifs</button>
   </div>
   <div class="filters">
@@ -616,7 +616,7 @@
       && (!s || [r.donateur, r.recruteur, r.asso, r.code_mission, r.email, r.rum, r.bloque_par].some((v) => String(v || '').toLowerCase().includes(s))));
     const H = [{ l: 'Bloqué le' }, { l: 'Bloqué par' }, { l: 'Raison du blocage' }, { l: 'Détail' }, { l: 'Saisi le' }, { l: 'Asso' }, { l: 'Mission' },
       { l: 'Recruteur' }, { l: 'RE' }, { l: 'RM' }, { l: 'Donateur' }, { l: 'Montant', num: 1 }, { l: 'Statut' }, { l: 'Email' }, { l: 'Tél. mobile' },
-      { l: 'Code banque' }, { l: 'RUM' }, { l: 'Source' }, { l: 'CozApp' }];
+      { l: 'Code banque' }, { l: 'RUM' }, { l: 'CozApp' }];
     const body = shown.map((r) => {
       let detail = '';
       if (r.raison === '👯 Doublon iban') detail = `IBAN aussi utilisé par : ${esc(r.autres_titulaires_iban)}`;
@@ -626,9 +626,9 @@
       return `<tr><td>${fmtDateTime(r.bloque_a)}</td><td>${esc(r.bloque_par || '—')}</td><td class="motif">${esc(r.raison)}</td><td class="wrap">${detail}</td>
         <td>${fmtDateTime(r.created_at)}</td><td>${esc(r.asso)}</td><td>${esc(r.code_mission)}</td><td>${esc(r.recruteur)}</td><td>${esc(r.re_nom)}</td><td>${esc(r.rm_nom)}</td>
         <td>${esc(r.donateur)}</td><td class="num">${fmtEuro(r.montant)}</td><td>${esc(STATUT_DON_LABELS[r.statut] || r.statut)}</td>
-        <td>${esc(r.email)}</td><td>${esc(r.telephone_mobile)}</td><td>${esc(r.code_banque)}</td><td>${esc(r.rum)}</td><td>${esc(r.source)}</td><td>${cozappLink(r.don_id)}</td></tr>`;
+        <td>${esc(r.email)}</td><td>${esc(r.telephone_mobile)}</td><td>${esc(r.code_banque)}</td><td>${esc(r.rum)}</td><td>${cozappLink(r.don_id)}</td></tr>`;
     });
-    pane.innerHTML = label('Don bloqué', 'Dons actuellement bloqués (tous statuts ou le statut choisi), du blocage le plus récent au plus ancien')
+    pane.innerHTML = label('Dons bloqués', 'Dons actuellement bloqués (tous statuts ou le statut choisi), du blocage le plus récent au plus ancien')
       + (rows.length >= LIST_LIMIT ? `<div class="warn">Liste limitée aux ${LIST_LIMIT} blocages les plus récents : réduisez la période ou filtrez pour tout voir.</div>` : '')
       + card(`<div class="chips" id="bChips">${chips.join('')}</div>
         <div class="toolbar"><input class="control" type="search" id="bSearch" placeholder="Rechercher (donateur, recruteur, bloqué par, RUM…)" value="${esc(bloquesSearch)}">

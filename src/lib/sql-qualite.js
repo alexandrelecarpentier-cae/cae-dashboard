@@ -10,7 +10,7 @@
 //   - statuts     : question 359 "Suivi du statut des dons"
 //   - types       : question 356 "Suivi des dons" (rue / site privé)
 //   - dons        : question 405 "Liste des dons"
-//   - bloques     : onglet « Don bloqué » (12/2026) : dons bloqués, raison
+//   - bloques     : onglet « Dons bloqués » (12/2026) : dons bloqués, raison
 //                   (alerte qualité ou code banque bloqué), auteur et date
 //                   du blocage tirés du journal versions (PaperTrail)
 //   - actifs      : question 611 "Salariés actifs (hors FRGEN)" (12/2026),
@@ -391,7 +391,7 @@ LIMIT ${LIST_LIMIT};`;
 }
 
 // ---------------------------------------------------------------
-// bloques — onglet « Don bloqué » (demande 16/12/2026) : un don bloqué
+// bloques — onglet « Dons bloqués » (demande 16/12/2026) : un don bloqué
 // (dons.bloque) par ligne, tous statuts (ou le statut choisi).
 // Auteur et date du blocage : dernière ligne du journal `versions`
 // (PaperTrail, item_type 'Don') qui passe `bloque` à vrai. whodunnit =
