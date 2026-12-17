@@ -1,5 +1,7 @@
 # Export Silae — documentation de `/rh-export-silae`
 
+> **17/12/2026 : la page `/rh-export-silae` a été supprimée.** Ce document reste la référence des colonnes des cartes 290, 540 et 384 (utilisées par `/rrh`, `/arh`, `/drh`) ; les conversions Silae décrites ici ne sont plus appliquées nulle part.
+
 > Généré par `node scripts/generer-doc-silae.mjs` à partir de `src/lib/silae-format.js` et `src/lib/silae-codes.js`. Ne pas modifier à la main : modifier ces fichiers puis relancer le script.
 
 ## Principe

@@ -1,14 +1,14 @@
 // ---------------------------------------------------------------
-// /api/rh-suivi et /api/rh-export — onglets du "Dashboard RH" Metabase (id 39)
+// /api/rh-suivi et /api/rh-export — onglets du "Dashboard RH" Metabase (id 39),
+// utilisés par /rrh, /arh et /drh (les pages /rh-suivi et /rh-export-silae ont été supprimées le 17/12/2026)
 //   rh-suivi  : Acompte et saisie, Commande Swile, Check RH paie, Expiration identité
-//   rh-export : Export de paie, Export DPAE (valeurs au format Silae : silae-format.js)
+//   rh-export : Export de paie, Export DPAE
 // Chaque onglet = une ou plusieurs cartes du dashboard, appelées avec les
 // filtres du dashboard (cf. runDashcardQuery). Pas de SQL du projet ici : la
 // logique reste celle des cartes Metabase (source de vérité unique).
 // ---------------------------------------------------------------
 import { runDashcardQuery, fetchDashboardParamValues, requireConfig, jsonResponse } from './metabase.js';
 import { EXCLUDED_CLIENT_NAMES } from './excluded-clients.js';
-import { formatSilae, newSilaeContext, silaeNote } from './silae-format.js';
 import { addPrimeByod } from './byod.js';
 import { applyRrhCozlab, applyRrhAbsences, applyRrhHeuresTravaillees, filterRrhClient } from './rrh-cozlab.js';
 import { addRrhCheckIds } from './rrh-check.js';
@@ -174,20 +174,16 @@ async function handleRhCards(url, env, group) {
     if (group === 'export' && tabKey === 'paie' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await applyRrhHeuresTravaillees(env, raw[0], url, rrhCtx);
     // /rrh (src=rrh), Check RH paie : id du lot et de la mission pour les liens vers l'admin CozApp (cf. rrh-check.js)
     if (group === 'suivi' && tabKey === 'check' && raw[0] && url.searchParams.get('src') === 'rrh') raw[0] = await addRrhCheckIds(env, raw[0]);
-    // /rh-export-silae : valeurs converties au format Silae (cf. silae-format.js), après tous les filtres.
-    // l'onglet Export de paie reprend tel quel le format du dashboard Metabase (pas de conversion Silae)
-    // /rrh (src=rrh) : l'onglet DPAE garde les valeurs de la carte 384, sans codes Silae (08/12/2026)
-    const silae = group === 'export' && tabKey !== 'paie' && url.searchParams.get('src') !== 'rrh' ? newSilaeContext() : null;
     const tables = tab.cards.map((c, i) => {
       const rows = raw[i];
       return {
         title: c.title,
         filters: c.filters,
-        rows: silae ? formatSilae(tabKey, c.title, rows, silae) : rows,
+        rows,
         applied: [...c.filters, ...(c.postFilters || [])],
       };
     });
-    const note = [tab.note, silae && silaeNote(silae)].filter(Boolean).join(' ') || null;
+    const note = tab.note || null;
     return jsonResponse({ tab: tabKey, note, tables, generated_at: new Date().toISOString(), ...(url.searchParams.get('debug') === '1' ? { byod_debug: byodDebug } : {}) });
   } catch (e) {
     return jsonResponse({ error: 'metabase_error', message: String(e.message || e) }, 502);

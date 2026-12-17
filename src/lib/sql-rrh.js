@@ -294,8 +294,13 @@ with elig as (
          l.horaires_remuneration_matin_debut as m1, l.horaires_remuneration_matin_fin as m2,
          l.horaires_remuneration_apres_midi_debut as a1, l.horaires_remuneration_apres_midi_fin as a2
   from lots l
-  where l.date between '${du}' and '${au}' and l.absence_id is null and l.presence_recruteur is distinct from false
-    and l.horaires_remuneration_matin_debut is not null and l.horaires_remuneration_apres_midi_debut is not null${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}),
+  -- droit = règle de l'export de paie (carte 290, point 17 ; aligné sur la carte 278 Swile) : recruteur présent,
+  -- au moins 2 h rémunérées le matin ET 2 h l'après-midi (horaires HH:MM) ; une absence saisie n'enlève pas le droit (17/12/2026)
+  where l.date between '${du}' and '${au}' and l.presence_recruteur = true
+    and (case when l.horaires_remuneration_matin_debut ~ '^[0-9]{1,2}:[0-9]{2}$' and l.horaires_remuneration_matin_fin ~ '^[0-9]{1,2}:[0-9]{2}$'
+              then l.horaires_remuneration_matin_fin::time - l.horaires_remuneration_matin_debut::time >= interval '2 hours' else false end)
+    and (case when l.horaires_remuneration_apres_midi_debut ~ '^[0-9]{1,2}:[0-9]{2}$' and l.horaires_remuneration_apres_midi_fin ~ '^[0-9]{1,2}:[0-9]{2}$'
+              then l.horaires_remuneration_apres_midi_fin::time - l.horaires_remuneration_apres_midi_debut::time >= interval '2 hours' else false end)${f.u('l.utilisateur_id')}${f.cu('l.utilisateur_id','l.date')}),
 att as (
   select t.utilisateur_id, t.date_lot, t.created_at,
          (select l2.mission_id from lots l2 where l2.utilisateur_id = t.utilisateur_id and l2.date = t.date_lot limit 1) as mission_id
@@ -318,7 +323,7 @@ from j left join missions m on m.id = j.mission_id
 where true ${f.mo}
 group by 1 order by 4 desc`,
     ecarts: `${full}
-select j.date, j.utilisateur_id, ${nom('ip')} as salarie, m.code_mission as mission,
+select j.date, j.utilisateur_id, ${nom('ip')} as salarie, (select u.email from utilisateurs u where u.id = j.utilisateur_id) as email, m.code_mission as mission,
        case when j.droit and not j.attribue then 'non_attribue' when j.attribue and not j.droit then 'attribue_sans_droit' else 'modifie_apres' end as ecart,
        j.m1, j.m2, j.a1, j.a2
 from j left join missions m on m.id = j.mission_id

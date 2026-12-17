@@ -433,7 +433,7 @@
   "fmt": "Liste",
   "tt": ""
  },
- "Liste - Titres-restaurant": {
+ "Liste - Titre-restaurant": {
   "f": "liste = écarts droits / attributions, filtrés par type d'écart",
   "e": "Clic sur « Droits non attribués » : journées complètes sans titre.",
   "v": "lots.horaires_remuneration_* ; attributions_ticket_restaurant",

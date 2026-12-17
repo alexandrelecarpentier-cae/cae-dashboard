@@ -217,7 +217,7 @@ const sec = (t, n) => `<div class="section-label"><span class="diamond"></span>$
 // Filtres propres à un onglet : état conservé par onglet (clic sur un indicateur, ou menu dans l'onglet)
 const ST = {};
 const GDEF = { dossier: 'incomplets' };
-const GLAB = { sig: 'Signature', init: 'Initiative FPE', pres: 'Présence', abtype: 'Type d’absence', dossier: 'Dossier', ecart: 'Titres-restaurant', visite: 'Visite médicale', acc: 'Acomptes & saisies', cdi: 'CDI terrain', tr: 'TR attribué' };
+const GLAB = { sig: 'Signature', init: 'Initiative FPE', pres: 'Présence', abtype: 'Type d’absence', dossier: 'Dossier', ecart: 'Titre-restaurant', visite: 'Visite médicale', acc: 'Acomptes & saisies', cdi: 'CDI terrain' };
 const G = (k) => (ST[cur + '.' + k] !== undefined ? ST[cur + '.' + k] : GDEF[k] || '');
 const setG = (k, v) => { ST[cur + '.' + k] = v; };
 let SNAP = { du: '', au: '' }; // filtres principaux tels qu'appliqués au dernier chargement
@@ -252,7 +252,6 @@ function recap(extra = [], panel = null, partial = {}) {
     if (panel ? !panel.includes(k) : false) return;
     if (S[id]) c.push([l, id === 'nature' ? S[id].toUpperCase() : S[id]]);
   });
-  if (panel && panel.includes('tr') && ST['titres.tr']) c.push([GLAB.tr, ST['titres.tr']]);
   extra.forEach((k) => { if (G(k)) c.push([GLAB[k], gtxt(k)]); });
   const ign = panel ? [['ville', 'ville'], ['statut', 'grade'], ['nature', 'type de contrat']].filter(([id]) => S[id]).map((x) => x[1])
     .concat([['mission', 'code', 'mission'], ['client', 'client', 'client'], ['nom', 'nom', 'salarié']].filter(([id, k]) => S[id] && !panel.includes(k) && !(partial || {})[k]).map((x) => x[2])) : [];
@@ -457,7 +456,8 @@ function mountPanel(box, cfg) {
   // colonnes affichées / exportées d'un tableau (cfg.dropCols : colonnes retirées du premier tableau)
   const colsOf = (i, rows) => { const k = rows.length ? Object.keys(rows[0]).filter((c) => c[0] !== '_') : []; /* _lot_id, _mission_id : liens seulement */ return i === 0 && cfg.dropCols ? k.filter((c) => !cfg.dropCols.includes(c)) : k; };
   const shown = (i) => !cfg.showOnly || cfg.showOnly.includes(i);
-  const rowsOf = (i) => { const q = (P.search[i] || '').toLowerCase(), rows = P.data.tables[i].rows; return q ? rows.filter((r) => Object.keys(r).some((k) => cFmt(r[k]).toLowerCase().includes(q))) : rows; };
+  const baseOf = (i) => (cfg.rowFilter ? P.data.tables[i].rows.filter(cfg.rowFilter) : P.data.tables[i].rows);
+  const rowsOf = (i) => { const q = (P.search[i] || '').toLowerCase(), rows = baseOf(i); return q ? rows.filter((r) => Object.keys(r).some((k) => cFmt(r[k]).toLowerCase().includes(q))) : rows; };
   // cellule : liens admin (salarié -> lot, code mission -> mission) ; commentaire tronqué, texte entier en infobulle
   const link = (url, id, txt) => (id ? `<a href="${url}${esc(id)}" target="_blank" rel="noopener">${txt}</a>` : txt);
   function cell(r, c) {
@@ -468,10 +468,10 @@ function mountPanel(box, cfg) {
     return v;
   }
   function paint(i) {
-    const t = P.data.tables[i], rows = rowsOf(i), q = P.search[i] || '';
-    Q(`[data-c="${i}"]`).textContent = (q ? rows.length + ' / ' : '') + t.rows.length + ' ligne' + (t.rows.length > 1 ? 's' : '');
+    const t = P.data.tables[i], rows = rowsOf(i), q = P.search[i] || '', tot = baseOf(i).length;
+    Q(`[data-c="${i}"]`).textContent = (q ? rows.length + ' / ' : '') + tot + ' ligne' + (tot > 1 ? 's' : '');
     const body = Q(`[data-t="${i}"]`), lim = Q(`[data-l="${i}"]`);
-    if (!t.rows.length) { body.innerHTML = '<div class="empty">Aucun résultat pour ces filtres.</div>'; lim.textContent = ''; return; }
+    if (!tot) { body.innerHTML = '<div class="empty">Aucun résultat pour ces filtres.</div>'; lim.textContent = ''; return; }
     if (!rows.length) { body.innerHTML = '<div class="empty">Aucune ligne ne correspond à la recherche.</div>'; lim.textContent = ''; return; }
     const cols = colsOf(i, t.rows);
     body.innerHTML = '<table><thead><tr>' + cols.map((c) => `<th title="${esc(c)}">${esc(cLabel(c))}</th>`).join('') + '</tr></thead><tbody>'
@@ -490,7 +490,7 @@ function mountPanel(box, cfg) {
     saveBlob(buildXlsx(sheets), slug(P.data.tables[0].title) + '-' + new Date().toISOString().slice(0, 10) + '.xlsx');
   }
   function render() {
-    const d = P.data; let h = recap([], cfg.filters, cfg.partial) + (cfg.showOnly ? '<div class="section-sub">Le tableau des absences n’est pas affiché : il figure uniquement dans la feuille 2 de l’export Excel.</div>' : '');
+    const d = P.data; let h = recap(cfg.recapExtra || [], cfg.filters, cfg.partial) + (cfg.showOnly ? '<div class="section-sub">Le tableau des absences n’est pas affiché : il figure uniquement dans la feuille 2 de l’export Excel.</div>' : '');
     if (d.note) h += `<div class="section-sub" style="margin-top:6px;">${esc(d.note)}</div>`;
     d.tables.forEach((t, i) => {
       if (!shown(i)) return;
@@ -517,17 +517,23 @@ const TABS = [
   ['acomptes', 'Acomptes et saisie', rAcomptes],
   ['dpae', 'DPAE', rCard, { name: 'dpae', api: '/api/rh-export', tab: 'dpae', filters: ['date', 'code', 'nom'], xlsx: true }],
   ['cdi', 'CDI Terrain', rCdi],
-  ['titres', 'Ticket restaurant', rTitres],
+  ['titres', 'Titre-restaurant', rTitres],
   ['check', 'Check RH Paie', rCard, { name: 'check', api: '/api/rh-suivi', tab: 'check', filters: ['date', 'code', 'client', 'nom'], csvDates: true }],
   ['identite', 'Expiration identité', rCard, { name: 'identite', api: '/api/rh-suivi', tab: 'identite', filters: ['nom'], csvDates: true }],
   ['contrats', 'Contrats', rContrats],
 ];
-const SWILE = { name: 'swile', api: '/api/rh-suivi', tab: 'swile', filters: ['date', 'tr', 'nom'], csvDates: true };
+const SWILE = { name: 'swile', api: '/api/rh-suivi', tab: 'swile', filters: ['date', 'nom'], csvDates: true, recapExtra: ['ecart'] };
 function rCard() { return '<div id="cardBox"></div>'; }
 function afterRender() {
   const t = TABS.find((x) => x[0] === cur);
   if (t && t[3] && $('cardBox')) mountPanel($('cardBox'), t[3]);
-  if (cur === 'titres' && $('swileBox')) mountPanel($('swileBox'), SWILE);
+  if (cur === 'titres' && $('swileBox')) {
+    // indicateur d'écart sélectionné : la Commande Swile est limitée aux salariés (e-mail) qui ont cet écart
+    const k = G('ecart'), E = (LAST.titres && LAST.titres.data.ecarts) || [];
+    const mails = k ? new Set(E.filter((r) => r.ecart === k).map((r) => String(r.email || '').trim().toLowerCase()).filter(Boolean)) : null;
+    SWILE.rowFilter = mails ? (r) => mails.has(String(r.EMAIL || '').trim().toLowerCase()) : null;
+    mountPanel($('swileBox'), SWILE);
+  }
 }
 let cur = 'paie'; const LAST = {};
 function draw() { const t = TABS.find((x) => x[0] === cur); if (LAST[cur]) { $('view').innerHTML = t[2](LAST[cur]); afterRender(); } }
@@ -752,17 +758,16 @@ function rAcomptes(j) {
     + note('Acomptes et saisies sont le même objet (« élément de paie »), de type acompte ou saisie. Chacun est rattaché à la mission du contrat en cours à sa <b>date de création</b> (et non à sa date d’effet). Les avances de mission ne sont pas suivies : l’application ne les enregistre pas.');
 }
 
-// ---------- Titres-restaurant ----------
+// ---------- Titre-restaurant ----------
 function rTitres(j) {
   const P = j.data.par_mission, E = j.data.ecarts, k = G('ecart');
   const s = (key) => sum(P, key);
   const lib = { non_attribue: tag('Droit sans titre attribué', 'ko'), attribue_sans_droit: tag('Titre sans droit calculé', 'wa'), modifie_apres: tag('Attribué puis horaires modifiés', 'wa') };
   const rows = lib[k] ? E.filter((r) => r.ecart === k) : E;
-  return truncNote(j) + sec('Indicateurs globaux', 'Cliquer sur un écart pour filtrer la liste.') + grid([kpi(s('droits'), 'Droits calculés', 'Journées complètes (matin + après-midi) sans absence.'), kpi(s('attribues'), 'Titres attribués', 'Titres-restaurant effectivement attribués aux salariés.'), kpi(s('non_attribues'), 'Droits non attribués', 'Journées donnant droit à un titre-restaurant mais sans titre attribué.', s('non_attribues') ? 'ko' : '', 'non_attribue'), kpi(s('attribues_sans_droit'), 'Attribués sans droit', 'Titres attribués pour une journée qui n’ouvrait pas de droit (absence, journée incomplète).', s('attribues_sans_droit') ? 'wa' : '', 'attribue_sans_droit'), kpi(s('modifies_apres'), 'Modifiés après attribution', 'Horaires modifiés après l’attribution du titre.', s('modifies_apres') ? 'wa' : '', 'modifie_apres')])
+  return truncNote(j) + sec('Indicateurs globaux', 'Cliquer sur un écart pour filtrer les deux listes (écarts et Commande Swile).') + grid([kpi(s('droits'), 'Droits calculés', 'Journées avec recruteur présent et au moins 2 h rémunérées le matin ET 2 h l’après-midi (règle de l’export de paie).'), kpi(s('attribues'), 'Titres attribués', 'Titres-restaurant effectivement attribués aux salariés.'), kpi(s('non_attribues'), 'Droits non attribués', 'Journées donnant droit à un titre-restaurant mais sans titre attribué.', s('non_attribues') ? 'ko' : '', 'non_attribue'), kpi(s('attribues_sans_droit'), 'Attribués sans droit', 'Titres attribués pour une journée qui n’ouvrait pas de droit (recruteur absent, moins de 2 h le matin ou l’après-midi).', s('attribues_sans_droit') ? 'wa' : '', 'attribue_sans_droit'), kpi(s('modifies_apres'), 'Modifiés après attribution', 'Horaires modifiés après l’attribution du titre.', s('modifies_apres') ? 'wa' : '', 'modifie_apres')])
     + sec(lib[k] ? 'Écarts filtrés' : 'Écarts à contrôler', lib[k] ? 'Cliquer à nouveau sur l’indicateur pour retirer le filtre.' : '') + recap(['ecart']) + table([{ l: 'Date', f: (r) => fr(r.date) }, { l: 'Salarié', f: people }, { k: 'mission', l: 'Mission' }, { l: 'Écart', f: (r) => lib[r.ecart] }, { l: 'Matin', f: (r) => esc([r.m1, r.m2].filter(Boolean).join(' – ') || '—') }, { l: 'Après-midi', f: (r) => esc([r.a1, r.a2].filter(Boolean).join(' – ') || '—') }], rows)
-    + note('Règle de calcul provisoire à valider par le service RH : un droit = une journée avec horaires rémunérés le matin ET l’après-midi, sans absence. Le rapprochement avec Swile reste manuel.', true)
-    + sec('Commande Swile', 'Tableau « Commande Swile » du dashboard RH Metabase (comme /rh-suivi), filtré par la période, le salarié et le menu « TR attribué » ci-dessous, avec son export CSV.') + `<div class="filter-row" style="margin-bottom:6px;"><div class="filter-field" style="width:170px;"><div class="filter-label">TR attribué</div><select class="control" data-g="tr"><option value="">Tous</option>${(OPT.tr || []).map((v) => `<option ${v === ST['titres.tr'] ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div></div><div id="swileBox"></div>`
-    + sec('Par mission') + table([{ k: 'mission', l: 'Mission' }, { k: 'droits', l: 'Droits', n: 1 }, { k: 'attribues', l: 'Attribués', n: 1 }, { k: 'non_attribues', l: 'Non attribués', n: 1 }, { k: 'attribues_sans_droit', l: 'Sans droit', n: 1 }, { k: 'modifies_apres', l: 'Modifiés après', n: 1 }], P);
+    + note('Même règle que l’export de paie et la commande Swile : un droit = un lot avec recruteur présent et au moins 2 h rémunérées le matin ET 2 h l’après-midi (horaires du lot). Une absence saisie n’enlève pas le droit ; un lot sans horaire n’ouvre pas de droit.', true)
+    + sec('Commande Swile', lib[k] ? 'Limitée aux salariés ayant au moins un écart du type sélectionné sur la période.' : 'Tableau « Commande Swile » du dashboard RH Metabase, filtré par la période et le salarié, avec son export CSV.') + '<div id="swileBox"></div>';
 }
 
 // ---------- Visites médicales ----------
@@ -815,10 +820,9 @@ function loadFilters() {
     const ms = j.data.liste;
     $('missionList').innerHTML = uniq(ms.map((r) => r.mission)).sort().map((m) => `<option value="${esc(m)}">`).join('');
     $('ville').innerHTML += uniq(ms.map((r) => r.ville)).sort().map((v) => `<option>${esc(v)}</option>`).join('');
-    // options des filtres Client et TR : mêmes valeurs que le dashboard Metabase RH (un appel à la fois)
+    // options du filtre Client : mêmes valeurs que le dashboard Metabase RH (un appel à la fois)
     if (saved && saved.ville) $('ville').value = saved.ville; // options chargées après coup : on réapplique la valeur conservée
     return fetch('/api/rh-values?param=client').then((r) => r.json()).then((v) => { $('client').innerHTML += (v.values || []).map((x) => `<option>${esc(x)}</option>`).join(''); if (saved && saved.client) $('client').value = saved.client; })
-      .then(() => fetch('/api/rh-values?param=tr')).then((r) => r.json()).then((v) => { OPT.tr = v.values || []; });
   }).catch(() => {});
 })();
 
